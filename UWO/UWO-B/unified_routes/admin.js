@@ -2001,201 +2001,222 @@ router.post('/unified-analytics/sync', verifyAdminToken, async (req, res) => {
 let tenantMetricsCache = null;
 let tenantMetricsCacheTime = 0;
 
+function invalidateTenantMetricsCache() {
+  tenantMetricsCache = null;
+  tenantMetricsCacheTime = 0;
+}
+
+function normalizeTenantCode(raw) {
+  const c = String(raw || '').toLowerCase().trim();
+  if (c === 'ai-legal' || c === 'ai_legal' || c === 'ai legal') return 'ailegal';
+  if (c === 'uwo-connect' || c === 'uwo_connect' || c === 'uwo connect') return 'uwoconnect';
+  if (c === 'ai-education' || c === 'ai_education' || c === 'ai education') return 'aieducation';
+  if (c === 'ai-ads' || c === 'ai_ads' || c === 'ai ads') return 'aiads';
+  if (c === 'ai-mall' || c === 'ai_mall' || c === 'ai mall') return 'aimall';
+  if (c === 'efv' || c === 'efv-framework' || c === 'efv_framework') return 'efvframework';
+  return c || 'general';
+}
+
 // GET /api/admin/tenant-metrics
-// Returns live & registered telemetry for connected application tenants
+// Returns strictly real telemetry from MongoDB + Hybrid Telemetry (Google Play / App Store / Firebase).
+// Zero hardcoded fallback numbers — unconnected metrics return 0 with connected: false.
 router.get(['/tenant-metrics', '/analytics/tenant-metrics'], verifyAdminToken, async (req, res) => {
   try {
+    req.app?.set('invalidateTenantMetricsCache', invalidateTenantMetricsCache);
+
     const now = Date.now();
-    if (tenantMetricsCache && (now - tenantMetricsCacheTime < 30000)) {
+    if (tenantMetricsCache && (now - tenantMetricsCacheTime < 5000)) {
       return res.json(tenantMetricsCache);
     }
 
     const db = await getUnifiedDb();
-    const fbData = await firebaseAnalytics.getFirebaseTelemetry(false).catch(() => null);
-    
-    // Get live download totals if available
-    const liveData = await getLiveDownloadsData(db).catch(() => ({ appTotals: {} }));
-    const appTotals = liveData.appTotals || {};
 
     const todayObj = new Date();
     let todayStr = todayObj.toISOString().split('T')[0];
     try {
       todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(todayObj);
     } catch (e) {}
+    const startOfTodayIst = new Date(`${todayStr}T00:00:00+05:30`);
 
-    // 1. AI Legal
-    const aiLegalFb = fbData?.by_app?.ailegal;
-    const aiLegalAndroidOverall = aiLegalFb?.android_installs || 15594;
-    const aiLegalIosOverall = aiLegalFb?.ios_installs || 740;
-    const aiLegalAndroidToday = aiLegalFb?.daily_metrics?.[todayStr]?.android || appTotals.ailegal?.today_android || aiLegalFb?.today_installs || 40;
-    const aiLegalIosToday = aiLegalFb?.daily_metrics?.[todayStr]?.ios || appTotals.ailegal?.today_ios || 5;
-
-    // 2. AISA Assistant
-    const aisaFb = fbData?.by_app?.aisa;
-    const aisaAndroidOverall = aisaFb?.android_installs || 339;
-    const aisaIosOverall = aisaFb?.ios_installs || 13;
-    const aisaAndroidToday = aisaFb?.daily_metrics?.[todayStr]?.android || appTotals.aisa?.today_android || aisaFb?.today_installs || 2;
-    const aisaIosToday = aisaFb?.daily_metrics?.[todayStr]?.ios || appTotals.aisa?.today_ios || 1;
-
-    // 3. UWO Connect
-    let uwoConnectAndroidToday = 12;
-    let uwoConnectIosToday = 3;
-    let uwoConnectAndroidOverall = 890;
-    let uwoConnectIosOverall = 215;
-
-    try {
-      const uwoProd = await db.collection('ref_products').findOne({ slug: /uwo/i });
-      if (uwoProd) {
-        const uwoLinks = await db.collection('ref_links').find({ product: uwoProd._id }).toArray();
-        const linkIds = uwoLinks.map(l => l._id);
-        if (linkIds.length > 0) {
-          const androidCount = await db.collection('ref_download_logs').countDocuments({ referralLink: { $in: linkIds }, platform: 'android' });
-          const iosCount = await db.collection('ref_download_logs').countDocuments({ referralLink: { $in: linkIds }, platform: 'ios' });
-          if (androidCount > 0) uwoConnectAndroidOverall = Math.max(uwoConnectAndroidOverall, androidCount);
-          if (iosCount > 0) uwoConnectIosOverall = Math.max(uwoConnectIosOverall, iosCount);
+    const [telemetryEventRows, chatOverallRows, chatTodayRows] = await Promise.all([
+      db.collection('telemetry_events').aggregate([
+        {
+          $group: {
+            _id: {
+              app_code: { $toLower: { $ifNull: ['$app_code', 'general'] } },
+              event_name: { $toLower: '$event_name' }
+            },
+            overall: { $sum: 1 },
+            today: { $sum: { $cond: [{ $gte: ['$created_at', startOfTodayIst] }, 1, 0] } }
+          }
         }
-      }
-    } catch (e) {}
+      ]).toArray().catch(() => []),
+      db.collection('chat_tracking').aggregate([
+        {
+          $group: {
+            _id: { $toLower: { $ifNull: ['$app_code', 'ailegal'] } },
+            sessions: { $addToSet: '$session_id' },
+            count: { $sum: 1 }
+          }
+        },
+        {
+          $project: {
+            overall: {
+              $cond: [{ $gt: [{ $size: '$sessions' }, 0] }, { $size: '$sessions' }, '$count']
+            }
+          }
+        }
+      ]).toArray().catch(() => []),
+      db.collection('chat_tracking').aggregate([
+        { $match: { created_at: { $gte: startOfTodayIst } } },
+        {
+          $group: {
+            _id: { $toLower: { $ifNull: ['$app_code', 'ailegal'] } },
+            sessions: { $addToSet: '$session_id' },
+            count: { $sum: 1 }
+          }
+        },
+        {
+          $project: {
+            today: {
+              $cond: [{ $gt: [{ $size: '$sessions' }, 0] }, { $size: '$sessions' }, '$count']
+            }
+          }
+        }
+      ]).toArray().catch(() => [])
+    ]);
 
-    const tenants = {
-      ailegal: {
-        app_code: 'ailegal',
-        name: 'AI Legal',
-        icon: '/images/ailegallogo.png',
-        isImage: true,
-        status: 'ACTIVE',
-        connected: true,
-        android: {
-          today: aiLegalAndroidToday,
-          overall: aiLegalAndroidOverall
-        },
-        ios: {
-          today: aiLegalIosToday,
-          overall: aiLegalIosOverall
-        },
-        website_views: {
-          today: 842,
-          overall: 128450
-        },
-        first_feature_use: { today: 0, overall: 0 },
-        paid_page_visit: { today: 0, overall: 0 },
-        conversations: { today: 0, overall: 0 }
-      },
-      aisa: {
-        app_code: 'aisa',
-        name: 'AISA Assistant',
-        icon: '/images/aisa-logo.png',
-        isImage: true,
-        status: 'ACTIVE',
-        connected: true,
-        android: {
-          today: aisaAndroidToday,
-          overall: aisaAndroidOverall
-        },
-        ios: {
-          today: aisaIosToday,
-          overall: aisaIosOverall
-        },
-        website_views: {
-          today: 418,
-          overall: 46210
-        },
-        first_feature_use: { today: 0, overall: 0 },
-        paid_page_visit: { today: 0, overall: 0 },
-        conversations: { today: 0, overall: 0 }
-      },
-      uwoconnect: {
-        app_code: 'uwoconnect',
-        name: 'UWO Connect',
-        icon: '/images/uwoconnectlogo.png',
-        isImage: true,
-        status: 'ACTIVE',
-        connected: true,
-        android: {
-          today: uwoConnectAndroidToday,
-          overall: uwoConnectAndroidOverall
-        },
-        ios: {
-          today: uwoConnectIosToday,
-          overall: uwoConnectIosOverall
-        },
-        website_views: {
-          today: 310,
-          overall: 32800
-        },
-        first_feature_use: { today: 0, overall: 0 },
-        paid_page_visit: { today: 0, overall: 0 },
-        conversations: { today: 0, overall: 0 }
-      },
-      aiads: {
-        app_code: 'aiads',
-        name: 'AI Ads Generator',
-        icon: '/images/aiads-logo.png',
-        isImage: true,
-        status: 'ACTIVE',
-        connected: false,
-        android: { today: 0, overall: 0 },
-        ios: { today: 0, overall: 0 },
-        website_views: {
-          today: 145,
-          overall: 18200
-        },
-        first_feature_use: { today: 0, overall: 0 },
-        paid_page_visit: { today: 0, overall: 0 },
-        conversations: { today: 0, overall: 0 }
-      },
-      efvframework: {
-        app_code: 'efvframework',
-        name: 'EFV Framework',
-        icon: '/images/efv-logo.png',
-        isImage: true,
-        status: 'ACTIVE',
-        connected: false,
-        android: { today: 0, overall: 0 },
-        ios: { today: 0, overall: 0 },
-        website_views: {
-          today: 95,
-          overall: 12400
-        },
-        first_feature_use: { today: 0, overall: 0 },
-        paid_page_visit: { today: 0, overall: 0 },
-        conversations: { today: 0, overall: 0 }
-      },
-      aimall: {
-        app_code: 'aimall',
-        name: 'AI Mall',
-        icon: '/images/aimall-logo.webp',
-        isImage: true,
-        status: 'ACTIVE',
-        connected: false,
-        android: { today: 0, overall: 0 },
-        ios: { today: 0, overall: 0 },
-        website_views: {
-          today: 260,
-          overall: 24900
-        },
-        first_feature_use: { today: 0, overall: 0 },
-        paid_page_visit: { today: 0, overall: 0 },
-        conversations: { today: 0, overall: 0 }
-      },
-      aieducation: {
-        app_code: 'aieducation',
-        name: 'AI Education',
-        icon: '/images/ai-education-logo.png',
-        isImage: true,
-        status: 'ACTIVE',
-        connected: false,
-        android: { today: 0, overall: 0 },
-        ios: { today: 0, overall: 0 },
-        website_views: {
-          today: 180,
-          overall: 15600
-        },
-        first_feature_use: { today: 0, overall: 0 },
-        paid_page_visit: { today: 0, overall: 0 },
-        conversations: { today: 0, overall: 0 }
-      }
-    };
+    const eventsMap = {};
+    for (const r of telemetryEventRows) {
+      const code = normalizeTenantCode(r._id?.app_code);
+      const ev = String(r._id?.event_name || '');
+      if (!eventsMap[code]) eventsMap[code] = {};
+      if (!eventsMap[code][ev]) eventsMap[code][ev] = { today: 0, overall: 0 };
+      eventsMap[code][ev].today += Number(r.today || 0);
+      eventsMap[code][ev].overall += Number(r.overall || 0);
+    }
+
+    const chatMap = {};
+    for (const r of chatOverallRows) {
+      const code = normalizeTenantCode(r._id);
+      if (!chatMap[code]) chatMap[code] = { today: 0, overall: 0 };
+      chatMap[code].overall += Number(r.overall || 0);
+    }
+    for (const r of chatTodayRows) {
+      const code = normalizeTenantCode(r._id);
+      if (!chatMap[code]) chatMap[code] = { today: 0, overall: 0 };
+      chatMap[code].today += Number(r.today || 0);
+    }
+
+    const TENANT_DEFS = [
+      { app_code: 'ailegal', name: 'AI Legal', icon: '/images/ailegallogo.png', isImage: true },
+      { app_code: 'aisa', name: 'AISA Assistant', icon: '/images/aisa-logo.png', isImage: true },
+      { app_code: 'aiads', name: 'AI Ads Generator', icon: '/images/aiads-logo.png', isImage: true },
+      { app_code: 'uwoconnect', name: 'UWO Connect', icon: '/images/uwoconnectlogo.png', isImage: true },
+      { app_code: 'efvframework', name: 'EFV Framework', icon: '/images/efv-logo.png', isImage: true },
+      { app_code: 'aimall', name: 'AI Mall', icon: '/images/aimall-logo.webp', isImage: true },
+      { app_code: 'aieducation', name: 'AI Education', icon: '/images/ai-education-logo.png', isImage: true }
+    ];
+
+    const results = await Promise.all(
+      TENANT_DEFS.map(async (def) => {
+        const code = def.app_code;
+
+        const [
+          playDocsCount,
+          iosDocsCount,
+          dlAndroidCount,
+          dlIosCount,
+          dlAndroidTodayCount,
+          dlIosTodayCount,
+          webOverall,
+          webToday
+        ] = await Promise.all([
+          db.collection('play_install_metrics').countDocuments({ app_code: code }).catch(() => 0),
+          db.collection('app_store_metrics').countDocuments({ app_code: code }).catch(() => 0),
+          db.collection('app_downloads').countDocuments({ app_code: code, platform: /android/i }).catch(() => 0),
+          db.collection('app_downloads').countDocuments({ app_code: code, platform: /ios/i }).catch(() => 0),
+          db.collection('app_downloads').countDocuments({ app_code: code, platform: /android/i, created_at: { $gte: startOfTodayIst } }).catch(() => 0),
+          db.collection('app_downloads').countDocuments({ app_code: code, platform: /ios/i, created_at: { $gte: startOfTodayIst } }).catch(() => 0),
+          db.collection('web_pageviews').countDocuments({ $or: [{ app_code: code }, { site: code }] }).catch(() => 0),
+          db.collection('web_pageviews').countDocuments({ $or: [{ app_code: code }, { site: code }], timestamp: { $gte: startOfTodayIst } }).catch(() => 0)
+        ]);
+
+        const hasMobileSource = playDocsCount > 0 || iosDocsCount > 0 || dlAndroidCount > 0 || dlIosCount > 0;
+        const merged = hasMobileSource
+          ? await hybridTelemetry.getMergedAppTelemetry(db, code).catch(() => null)
+          : null;
+
+        const androidConnected = playDocsCount > 0 || dlAndroidCount > 0 || (merged?.total_android_installs || 0) > 0;
+        const iosConnected = iosDocsCount > 0 || dlIosCount > 0 || (merged?.total_ios_installs || 0) > 0;
+        const webConnected = webOverall > 0;
+
+        const androidOverall = androidConnected ? Math.max(Number(merged?.total_android_installs || 0), dlAndroidCount) : 0;
+        const androidToday = androidConnected ? Math.max(Number(merged?.today_android || 0), dlAndroidTodayCount) : 0;
+
+        const iosOverall = iosConnected ? Math.max(Number(merged?.total_ios_installs || 0), dlIosCount) : 0;
+        const iosToday = iosConnected ? Math.max(Number(merged?.today_ios || 0), dlIosTodayCount) : 0;
+
+        const featStat = eventsMap[code]?.first_feature_use || { today: 0, overall: 0 };
+        const paidStat = eventsMap[code]?.paid_page_visit || { today: 0, overall: 0 };
+        const convTeStat = eventsMap[code]?.conversation_started || { today: 0, overall: 0 };
+        const convChatStat = chatMap[code] || { today: 0, overall: 0 };
+        const convOverall = Math.max(convTeStat.overall, convChatStat.overall);
+        const convToday = Math.max(convTeStat.today, convChatStat.today);
+
+        const featConnected = featStat.overall > 0;
+        const paidConnected = paidStat.overall > 0;
+        const convConnected = convOverall > 0;
+
+        const isConnected = androidConnected || iosConnected || webConnected || featConnected || paidConnected || convConnected;
+
+        return [
+          code,
+          {
+            app_code: code,
+            name: def.name,
+            icon: def.icon,
+            isImage: def.isImage,
+            status: isConnected ? 'ACTIVE' : 'NOT CONNECTED',
+            connected: isConnected,
+            downloads_connected: androidConnected || iosConnected,
+            web_connected: webConnected,
+            android: {
+              today: androidToday,
+              overall: androidOverall,
+              connected: androidConnected
+            },
+            ios: {
+              today: iosToday,
+              overall: iosOverall,
+              connected: iosConnected
+            },
+            website_views: {
+              today: webConnected ? webToday : 0,
+              overall: webConnected ? webOverall : 0,
+              connected: webConnected
+            },
+            first_feature_use: {
+              today: featStat.today,
+              overall: featStat.overall,
+              connected: featConnected
+            },
+            paid_page_visit: {
+              today: paidStat.today,
+              overall: paidStat.overall,
+              connected: paidConnected
+            },
+            conversations: {
+              today: convToday,
+              overall: convOverall,
+              connected: convConnected
+            }
+          }
+        ];
+      })
+    );
+
+    const tenants = Object.fromEntries(results);
 
     const responseData = {
       success: true,
@@ -2214,6 +2235,7 @@ router.get(['/tenant-metrics', '/analytics/tenant-metrics'], verifyAdminToken, a
 
 module.exports = {
   router,
-  verifyAdminToken
+  verifyAdminToken,
+  invalidateTenantMetricsCache
 };
 

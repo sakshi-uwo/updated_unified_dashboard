@@ -333,17 +333,200 @@ router.post('/download', async (req, res) => {
     const db = await getUnifiedDb();
     const body = req.body || {};
     const doc = {
-      app_code: body.app_code || 'ailegal',
-      platform: body.platform || 'android',
+      app_code: normalizeTelemetryAppCode(body.app_code),
+      platform: normalizeTelemetryPlatform(body.platform),
       version: body.version || '1.0.0',
       ip_country: body.ip_country || 'IN',
       user_id: body.user_id || null,
       created_at: new Date()
     };
     const result = await db.collection('app_downloads').insertOne(doc);
+    req.app?.get('invalidateTenantMetricsCache')?.();
     return res.status(201).json({ success: true, id: String(result.insertedId) });
   } catch (err) {
     return res.status(500).json({ detail: err.message });
+  }
+});
+
+let telemetryEventIndexesEnsured = false;
+
+function normalizeTelemetryAppCode(raw) {
+  const c = String(raw || 'general').toLowerCase().trim();
+  if (c === 'ai-legal' || c === 'ai_legal' || c === 'ai legal') return 'ailegal';
+  if (c === 'uwo-connect' || c === 'uwo_connect' || c === 'uwo connect') return 'uwoconnect';
+  if (c === 'ai-education' || c === 'ai_education' || c === 'ai education') return 'aieducation';
+  if (c === 'ai-ads' || c === 'ai_ads' || c === 'ai ads') return 'aiads';
+  if (c === 'ai-mall' || c === 'ai_mall' || c === 'ai mall') return 'aimall';
+  if (c === 'efv' || c === 'efv-framework' || c === 'efv_framework') return 'efvframework';
+  return c || 'general';
+}
+
+function normalizeTelemetryPlatform(raw) {
+  const p = String(raw || 'web').toLowerCase().trim();
+  if (p.includes('ios') || p.includes('iphone') || p.includes('ipad')) return 'ios';
+  if (p.includes('android')) return 'android';
+  return 'web';
+}
+
+function getIstDateString(dateObj = new Date()) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(dateObj);
+  } catch (e) {
+    return dateObj.toISOString().slice(0, 10);
+  }
+}
+
+async function ensureTelemetryEventIndexes(db) {
+  if (telemetryEventIndexesEnsured) return;
+  telemetryEventIndexesEnsured = true;
+  const col = db.collection('telemetry_events');
+  await Promise.all([
+    col.createIndex({ app_code: 1, event_name: 1, created_at: -1 }, { background: true }).catch(() => {}),
+    col.createIndex({ app_code: 1, event_name: 1, user_id: 1 }, { background: true }).catch(() => {}),
+    col.createIndex({ app_code: 1, event_name: 1, session_id: 1 }, { background: true }).catch(() => {})
+  ]);
+}
+
+// GET /api/telemetry/event — Friendly browser/health status response
+router.get('/event', (req, res) => {
+  return res.json({
+    success: true,
+    status: 'operational',
+    endpoint: '/api/telemetry/event',
+    method: 'POST',
+    supported_events: ['first_feature_use', 'paid_page_visit', 'conversation_started'],
+    summary_endpoint: '/api/telemetry/event/summary'
+  });
+});
+
+// POST /api/telemetry/event
+// Ingests lightweight non-blocking product events: first_feature_use, paid_page_visit, conversation_started
+router.post('/event', async (req, res) => {
+  try {
+    const db = await getUnifiedDb();
+    ensureTelemetryEventIndexes(db).catch(() => {});
+
+    const body = req.body || {};
+    const eventName = String(body.event_name || body.eventName || '').trim().toLowerCase();
+    if (!eventName) {
+      return res.status(400).json({ success: false, detail: 'event_name is required' });
+    }
+
+    const appCode = normalizeTelemetryAppCode(body.app_code || body.appCode || body.site);
+    const userId = String(body.user_id || body.userId || 'guest').trim() || 'guest';
+    const platform = normalizeTelemetryPlatform(body.platform);
+    const sessionId = String(body.session_id || body.sessionId || '').trim();
+    const metadata = (body.metadata && typeof body.metadata === 'object' && !Array.isArray(body.metadata))
+      ? body.metadata
+      : {};
+
+    let eventDate = new Date();
+    if (body.timestamp) {
+      const parsed = new Date(body.timestamp);
+      if (!Number.isNaN(parsed.getTime())) {
+        eventDate = parsed;
+      }
+    }
+    const istDate = getIstDateString(eventDate);
+
+    // Server-side deduplication guards
+    const isAnonymousUser = !userId || userId === 'guest' || userId === 'anonymous' || userId.startsWith('guest_');
+    if (eventName === 'first_feature_use' && !isAnonymousUser) {
+      const existing = await db.collection('telemetry_events').findOne(
+        { app_code: appCode, event_name: 'first_feature_use', user_id: userId },
+        { projection: { _id: 1 } }
+      );
+      if (existing) {
+        return res.status(200).json({
+          success: true,
+          deduplicated: true,
+          id: String(existing._id),
+          app_code: appCode,
+          event_name: eventName
+        });
+      }
+    }
+
+    if (eventName === 'conversation_started' && sessionId) {
+      const existingSession = await db.collection('telemetry_events').findOne(
+        { app_code: appCode, event_name: 'conversation_started', session_id: sessionId },
+        { projection: { _id: 1 } }
+      );
+      if (existingSession) {
+        return res.status(200).json({
+          success: true,
+          deduplicated: true,
+          id: String(existingSession._id),
+          app_code: appCode,
+          event_name: eventName
+        });
+      }
+    }
+
+    const clientIp = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket?.remoteAddress || null;
+    const userAgent = String(req.headers['user-agent'] || '').slice(0, 300);
+
+    const doc = {
+      app_code: appCode,
+      event_name: eventName,
+      user_id: userId,
+      platform,
+      session_id: sessionId,
+      metadata,
+      ip: clientIp,
+      user_agent: userAgent,
+      ist_date: istDate,
+      created_at: eventDate
+    };
+
+    const result = await db.collection('telemetry_events').insertOne(doc);
+    req.app?.get('invalidateTenantMetricsCache')?.();
+
+    return res.status(201).json({
+      success: true,
+      id: String(result.insertedId),
+      app_code: appCode,
+      event_name: eventName,
+      platform,
+      ist_date: istDate
+    });
+  } catch (err) {
+    console.error('[TelemetryEvent] Error:', err);
+    return res.status(500).json({ success: false, detail: err.message });
+  }
+});
+
+// GET /api/telemetry/event/summary
+// Quick live summary of ingested product events grouped by app_code and event_name
+router.get('/event/summary', async (req, res) => {
+  try {
+    const db = await getUnifiedDb();
+    const todayIst = getIstDateString(new Date());
+    const istMidnight = new Date(`${todayIst}T00:00:00.000+05:30`);
+
+    const rows = await db.collection('telemetry_events').aggregate([
+      {
+        $group: {
+          _id: { app_code: '$app_code', event_name: '$event_name' },
+          overall: { $sum: 1 },
+          today: {
+            $sum: { $cond: [{ $gte: ['$created_at', istMidnight] }, 1, 0] }
+          }
+        }
+      }
+    ]).toArray();
+
+    const byApp = {};
+    for (const r of rows) {
+      const app = r._id?.app_code || 'general';
+      const ev = r._id?.event_name || 'unknown';
+      if (!byApp[app]) byApp[app] = {};
+      byApp[app][ev] = { today: r.today, overall: r.overall };
+    }
+
+    return res.json({ success: true, date_ist: todayIst, summary: byApp });
+  } catch (err) {
+    return res.status(500).json({ success: false, detail: err.message });
   }
 });
 

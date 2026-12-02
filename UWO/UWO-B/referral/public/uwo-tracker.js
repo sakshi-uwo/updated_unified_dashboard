@@ -92,11 +92,13 @@
     if (host.includes('aimall')) return 'aimall';
     if (host.includes('ailegal') || host.includes('legal')) return 'ailegal';
     if (host.includes('yugamc')) return 'yugamc';
+    if (host.includes('education')) return 'aieducation';
     if (host.includes('connect')) return 'uwoconnect';
     if (host.includes('aisa')) return 'aisa';
     if (host.includes('uwo24') || host.includes('uwo')) return 'uwo';
 
     var path = (window.location.pathname || '').toLowerCase();
+    if (path.includes('education')) return 'aieducation';
     if (path.includes('efv')) return 'efvframework';
     if (path.includes('aimall')) return 'aimall';
     if (path.includes('legal')) return 'ailegal';

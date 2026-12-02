@@ -24,105 +24,31 @@ ChartJS.register(
   Filler
 );
 
+const createEmptyTenant = (app_code, name, icon) => ({
+  app_code,
+  name,
+  icon,
+  isImage: true,
+  status: 'NOT CONNECTED',
+  connected: false,
+  downloads_connected: false,
+  web_connected: false,
+  android: { today: 0, overall: 0, connected: false },
+  ios: { today: 0, overall: 0, connected: false },
+  website_views: { today: 0, overall: 0, connected: false },
+  first_feature_use: { today: 0, overall: 0, connected: false },
+  paid_page_visit: { today: 0, overall: 0, connected: false },
+  conversations: { today: 0, overall: 0, connected: false }
+});
+
 const DEFAULT_TENANT_METRICS = {
-  ailegal: {
-    app_code: 'ailegal',
-    name: 'AI Legal',
-    icon: '/images/ailegallogo.png',
-    isImage: true,
-    status: 'ACTIVE',
-    connected: true,
-    android: { today: 40, overall: 15594 },
-    ios: { today: 5, overall: 740 },
-    website_views: { today: 842, overall: 128450 },
-    first_feature_use: { today: 0, overall: 0 },
-    paid_page_visit: { today: 0, overall: 0 },
-    conversations: { today: 0, overall: 0 }
-  },
-  aisa: {
-    app_code: 'aisa',
-    name: 'AISA Assistant',
-    icon: '/images/aisa-logo.png',
-    isImage: true,
-    status: 'ACTIVE',
-    connected: true,
-    android: { today: 2, overall: 339 },
-    ios: { today: 1, overall: 13 },
-    website_views: { today: 418, overall: 46210 },
-    first_feature_use: { today: 0, overall: 0 },
-    paid_page_visit: { today: 0, overall: 0 },
-    conversations: { today: 0, overall: 0 }
-  },
-  uwoconnect: {
-    app_code: 'uwoconnect',
-    name: 'UWO Connect',
-    icon: '/images/uwoconnectlogo.png',
-    isImage: true,
-    status: 'ACTIVE',
-    connected: true,
-    android: { today: 12, overall: 890 },
-    ios: { today: 3, overall: 215 },
-    website_views: { today: 310, overall: 32800 },
-    first_feature_use: { today: 0, overall: 0 },
-    paid_page_visit: { today: 0, overall: 0 },
-    conversations: { today: 0, overall: 0 }
-  },
-  aiads: {
-    app_code: 'aiads',
-    name: 'AI Ads Generator',
-    icon: '/images/aiads-logo.png',
-    isImage: true,
-    status: 'ACTIVE',
-    connected: false,
-    android: { today: 0, overall: 0 },
-    ios: { today: 0, overall: 0 },
-    website_views: { today: 145, overall: 18200 },
-    first_feature_use: { today: 0, overall: 0 },
-    paid_page_visit: { today: 0, overall: 0 },
-    conversations: { today: 0, overall: 0 }
-  },
-  efvframework: {
-    app_code: 'efvframework',
-    name: 'EFV Framework',
-    icon: '/images/efv-logo.png',
-    isImage: true,
-    status: 'ACTIVE',
-    connected: false,
-    android: { today: 0, overall: 0 },
-    ios: { today: 0, overall: 0 },
-    website_views: { today: 95, overall: 12400 },
-    first_feature_use: { today: 0, overall: 0 },
-    paid_page_visit: { today: 0, overall: 0 },
-    conversations: { today: 0, overall: 0 }
-  },
-  aimall: {
-    app_code: 'aimall',
-    name: 'AI Mall',
-    icon: '/images/aimall-logo.webp',
-    isImage: true,
-    status: 'ACTIVE',
-    connected: false,
-    android: { today: 0, overall: 0 },
-    ios: { today: 0, overall: 0 },
-    website_views: { today: 260, overall: 24900 },
-    first_feature_use: { today: 0, overall: 0 },
-    paid_page_visit: { today: 0, overall: 0 },
-    conversations: { today: 0, overall: 0 }
-  },
-  aieducation: {
-    app_code: 'aieducation',
-    name: 'AI Education',
-    icon: '/images/ai-education-logo.png',
-    isImage: true,
-    status: 'ACTIVE',
-    connected: false,
-    android: { today: 0, overall: 0 },
-    ios: { today: 0, overall: 0 },
-    website_views: { today: 180, overall: 15600 },
-    first_feature_use: { today: 0, overall: 0 },
-    paid_page_visit: { today: 0, overall: 0 },
-    conversations: { today: 0, overall: 0 }
-  }
+  ailegal: createEmptyTenant('ailegal', 'AI Legal', '/images/ailegallogo.png'),
+  aisa: createEmptyTenant('aisa', 'AISA Assistant', '/images/aisa-logo.png'),
+  uwoconnect: createEmptyTenant('uwoconnect', 'UWO Connect', '/images/uwoconnectlogo.png'),
+  aiads: createEmptyTenant('aiads', 'AI Ads Generator', '/images/aiads-logo.png'),
+  efvframework: createEmptyTenant('efvframework', 'EFV Framework', '/images/efv-logo.png'),
+  aimall: createEmptyTenant('aimall', 'AI Mall', '/images/aimall-logo.webp'),
+  aieducation: createEmptyTenant('aieducation', 'AI Education', '/images/ai-education-logo.png')
 };
 
 export const Overview = () => {
@@ -278,7 +204,7 @@ export const Overview = () => {
     <div>
       {/* Connected Applications Tenant Bar (Interactive) */}
       <div style={{ marginBottom: '16px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
           <h4 style={{ fontSize: '12px', fontWeight: '700', textTransform: 'uppercase', color: '#94a3b8', letterSpacing: '0.1em', margin: 0 }}>
             Connected Application Tenants
           </h4>
@@ -286,9 +212,10 @@ export const Overview = () => {
             Click any tenant to inspect live telemetry & conversion metrics
           </span>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))', gap: '10px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 155px), 1fr))', gap: '10px' }}>
           {appTenants.map((app) => {
             const isSelected = selectedTenant === app.code;
+            const isConnected = Boolean(tenantMetrics[app.code]?.connected);
             return (
               <div
                 key={app.code}
@@ -296,46 +223,82 @@ export const Overview = () => {
                   setSelectedTenant(app.code);
                   setShowTenantPanel(true);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setSelectedTenant(app.code);
+                    setShowTenantPanel(true);
+                  }
+                }}
                 role="button"
                 tabIndex={0}
                 title={`Click to inspect ${app.name} metrics`}
                 style={{
-                  padding: '12px 14px',
-                  borderRadius: '16px',
+                  boxSizing: 'border-box',
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  padding: '11px 12px',
+                  borderRadius: '14px',
                   backgroundColor: isSelected ? 'rgba(99, 102, 241, 0.16)' : 'rgba(255, 255, 255, 0.04)',
                   border: isSelected ? '1.5px solid #6366f1' : '1px solid rgba(255, 255, 255, 0.08)',
-                  boxShadow: isSelected ? '0 0 16px rgba(99, 102, 241, 0.4)' : 'none',
+                  boxShadow: isSelected ? '0 0 16px rgba(99, 102, 241, 0.35)' : 'none',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
+                  gap: '10px',
                   cursor: 'pointer',
-                  transform: isSelected ? 'scale(1.02)' : 'none',
                   transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)'
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  {app.isImage ? (
-                    <img src={app.icon} alt={app.name} style={{ width: '22px', height: '22px', objectFit: 'contain' }} />
-                  ) : (
-                    <span style={{ fontSize: '18px' }}>{app.icon}</span>
-                  )}
-                  <span style={{ fontSize: '13px', fontWeight: '700', color: isSelected ? '#a5b4fc' : '#f8fafc' }}>
-                    {app.name}
-                  </span>
-                </div>
-                <span
+                <div
                   style={{
-                    fontSize: '10px',
-                    fontWeight: '800',
-                    color: isSelected ? '#ffffff' : '#34d399',
-                    backgroundColor: isSelected ? '#6366f1' : 'rgba(52, 211, 153, 0.15)',
-                    padding: '2px 8px',
-                    borderRadius: '10px',
-                    letterSpacing: '0.04em'
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '9px',
+                    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                    border: '1px solid rgba(255, 255, 255, 0.08)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0
                   }}
                 >
-                  {isSelected ? 'SELECTED' : 'ACTIVE'}
-                </span>
+                  {app.isImage ? (
+                    <img src={app.icon} alt={app.name} style={{ width: '20px', height: '20px', objectFit: 'contain' }} />
+                  ) : (
+                    <span style={{ fontSize: '16px' }}>{app.icon}</span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0, flex: 1 }}>
+                  <span
+                    style={{
+                      fontSize: '12.5px',
+                      fontWeight: '700',
+                      color: isSelected ? '#a5b4fc' : '#f8fafc',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      lineHeight: '1.2'
+                    }}
+                  >
+                    {app.name}
+                  </span>
+                  <span
+                    style={{
+                      alignSelf: 'flex-start',
+                      fontSize: '9px',
+                      fontWeight: '800',
+                      color: isSelected ? '#ffffff' : (isConnected ? '#34d399' : '#f87171'),
+                      backgroundColor: isSelected ? '#6366f1' : (isConnected ? 'rgba(52, 211, 153, 0.15)' : 'rgba(248, 113, 113, 0.12)'),
+                      padding: '2px 7px',
+                      borderRadius: '8px',
+                      letterSpacing: '0.04em',
+                      whiteSpace: 'nowrap',
+                      lineHeight: '1.2'
+                    }}
+                  >
+                    {isSelected ? 'SELECTED' : (isConnected ? 'ACTIVE' : 'NOT CONNECTED')}
+                  </span>
+                </div>
               </div>
             );
           })}
@@ -375,8 +338,8 @@ export const Overview = () => {
                       ● Connected & Telemetry Synced
                     </span>
                   ) : (
-                    <span style={{ fontSize: '10px', fontWeight: '700', color: '#fbbf24', background: 'rgba(251, 191, 36, 0.15)', padding: '2px 8px', borderRadius: '8px', border: '1px solid rgba(251, 191, 36, 0.3)' }}>
-                      Ecosystem Tenant
+                    <span style={{ fontSize: '10px', fontWeight: '700', color: '#f87171', background: 'rgba(248, 113, 113, 0.12)', padding: '2px 8px', borderRadius: '8px', border: '1px solid rgba(248, 113, 113, 0.3)' }}>
+                      ● Not Connected
                     </span>
                   )}
                 </div>
@@ -411,116 +374,185 @@ export const Overview = () => {
           {/* 6 Metrics Grid (Today & Overall Registered) */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '14px' }}>
             {/* Metric 1: Android Downloads */}
-            <div style={{ background: 'rgba(15, 23, 42, 0.65)', border: '1px solid rgba(52, 211, 153, 0.25)', borderRadius: '16px', padding: '16px' }}>
+            <div style={{
+              background: currentTenantMetrics.android?.connected ? 'rgba(15, 23, 42, 0.65)' : 'rgba(15, 23, 42, 0.4)',
+              border: currentTenantMetrics.android?.connected ? '1px solid rgba(52, 211, 153, 0.25)' : '1px solid rgba(255, 255, 255, 0.08)',
+              borderRadius: '16px',
+              padding: '16px'
+            }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                 <span style={{ fontSize: '13px', fontWeight: '700', color: '#94a3b8' }}>Android Downloads</span>
                 <span style={{ fontSize: '20px' }}>🤖</span>
               </div>
-              <div style={{ fontSize: '26px', fontWeight: '800', color: '#34d399', letterSpacing: '-0.02em' }}>
-                +{Number(currentTenantMetrics.android?.today || 0).toLocaleString()}
-                <span style={{ fontSize: '13px', fontWeight: '600', color: '#6ee7b7', marginLeft: '6px' }}>today</span>
+              <div style={{ fontSize: '26px', fontWeight: '800', color: currentTenantMetrics.android?.connected ? '#34d399' : '#94a3b8', letterSpacing: '-0.02em' }}>
+                {currentTenantMetrics.android?.connected ? `+${Number(currentTenantMetrics.android?.today || 0).toLocaleString()}` : '0'}
+                <span style={{ fontSize: '13px', fontWeight: '600', color: currentTenantMetrics.android?.connected ? '#6ee7b7' : '#64748b', marginLeft: '6px' }}>today</span>
               </div>
-              <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '6px' }}>
-                Overall Registered:{' '}
-                <strong style={{ color: '#f1f5f9' }}>
-                  {Number(currentTenantMetrics.android?.overall || 0).toLocaleString()}
-                </strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
+                <span style={{ fontSize: '12px', color: currentTenantMetrics.android?.connected ? '#94a3b8' : '#64748b' }}>
+                  Overall Registered:{' '}
+                  <strong style={{ color: currentTenantMetrics.android?.connected ? '#f1f5f9' : '#94a3b8' }}>
+                    {Number(currentTenantMetrics.android?.overall || 0).toLocaleString()}
+                  </strong>
+                </span>
+                {!currentTenantMetrics.android?.connected && (
+                  <span style={{ fontSize: '10px', color: '#f87171', background: 'rgba(248, 113, 113, 0.1)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(248, 113, 113, 0.25)' }}>
+                    Not Connected
+                  </span>
+                )}
               </div>
             </div>
 
             {/* Metric 2: iOS Downloads */}
-            <div style={{ background: 'rgba(15, 23, 42, 0.65)', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: '16px', padding: '16px' }}>
+            <div style={{
+              background: currentTenantMetrics.ios?.connected ? 'rgba(15, 23, 42, 0.65)' : 'rgba(15, 23, 42, 0.4)',
+              border: currentTenantMetrics.ios?.connected ? '1px solid rgba(56, 189, 248, 0.25)' : '1px solid rgba(255, 255, 255, 0.08)',
+              borderRadius: '16px',
+              padding: '16px'
+            }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                 <span style={{ fontSize: '13px', fontWeight: '700', color: '#94a3b8' }}>iOS Downloads</span>
                 <span style={{ fontSize: '20px' }}>🍏</span>
               </div>
-              <div style={{ fontSize: '26px', fontWeight: '800', color: '#38bdf8', letterSpacing: '-0.02em' }}>
-                +{Number(currentTenantMetrics.ios?.today || 0).toLocaleString()}
-                <span style={{ fontSize: '13px', fontWeight: '600', color: '#7dd3fc', marginLeft: '6px' }}>today</span>
+              <div style={{ fontSize: '26px', fontWeight: '800', color: currentTenantMetrics.ios?.connected ? '#38bdf8' : '#94a3b8', letterSpacing: '-0.02em' }}>
+                {currentTenantMetrics.ios?.connected ? `+${Number(currentTenantMetrics.ios?.today || 0).toLocaleString()}` : '0'}
+                <span style={{ fontSize: '13px', fontWeight: '600', color: currentTenantMetrics.ios?.connected ? '#7dd3fc' : '#64748b', marginLeft: '6px' }}>today</span>
               </div>
-              <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '6px' }}>
-                Overall Registered:{' '}
-                <strong style={{ color: '#f1f5f9' }}>
-                  {Number(currentTenantMetrics.ios?.overall || 0).toLocaleString()}
-                </strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
+                <span style={{ fontSize: '12px', color: currentTenantMetrics.ios?.connected ? '#94a3b8' : '#64748b' }}>
+                  Overall Registered:{' '}
+                  <strong style={{ color: currentTenantMetrics.ios?.connected ? '#f1f5f9' : '#94a3b8' }}>
+                    {Number(currentTenantMetrics.ios?.overall || 0).toLocaleString()}
+                  </strong>
+                </span>
+                {!currentTenantMetrics.ios?.connected && (
+                  <span style={{ fontSize: '10px', color: '#f87171', background: 'rgba(248, 113, 113, 0.1)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(248, 113, 113, 0.25)' }}>
+                    Not Connected
+                  </span>
+                )}
               </div>
             </div>
 
             {/* Metric 3: Website Views */}
-            <div style={{ background: 'rgba(15, 23, 42, 0.65)', border: '1px solid rgba(129, 140, 248, 0.25)', borderRadius: '16px', padding: '16px' }}>
+            <div style={{
+              background: currentTenantMetrics.website_views?.connected ? 'rgba(15, 23, 42, 0.65)' : 'rgba(15, 23, 42, 0.4)',
+              border: currentTenantMetrics.website_views?.connected ? '1px solid rgba(129, 140, 248, 0.25)' : '1px solid rgba(255, 255, 255, 0.08)',
+              borderRadius: '16px',
+              padding: '16px'
+            }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                 <span style={{ fontSize: '13px', fontWeight: '700', color: '#94a3b8' }}>Website Views</span>
                 <span style={{ fontSize: '20px' }}>🌐</span>
               </div>
-              <div style={{ fontSize: '26px', fontWeight: '800', color: '#818cf8', letterSpacing: '-0.02em' }}>
+              <div style={{ fontSize: '26px', fontWeight: '800', color: currentTenantMetrics.website_views?.connected ? '#818cf8' : '#94a3b8', letterSpacing: '-0.02em' }}>
                 {Number(currentTenantMetrics.website_views?.today || 0).toLocaleString()}
-                <span style={{ fontSize: '13px', fontWeight: '600', color: '#a5b4fc', marginLeft: '6px' }}>today</span>
+                <span style={{ fontSize: '13px', fontWeight: '600', color: currentTenantMetrics.website_views?.connected ? '#a5b4fc' : '#64748b', marginLeft: '6px' }}>today</span>
               </div>
-              <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '6px' }}>
-                Overall Registered:{' '}
-                <strong style={{ color: '#f1f5f9' }}>
-                  {Number(currentTenantMetrics.website_views?.overall || 0).toLocaleString()}
-                </strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
+                <span style={{ fontSize: '12px', color: currentTenantMetrics.website_views?.connected ? '#94a3b8' : '#64748b' }}>
+                  Overall Registered:{' '}
+                  <strong style={{ color: currentTenantMetrics.website_views?.connected ? '#f1f5f9' : '#94a3b8' }}>
+                    {Number(currentTenantMetrics.website_views?.overall || 0).toLocaleString()}
+                  </strong>
+                </span>
+                {!currentTenantMetrics.website_views?.connected && (
+                  <span style={{ fontSize: '10px', color: '#f87171', background: 'rgba(248, 113, 113, 0.1)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(248, 113, 113, 0.25)' }}>
+                    Not Connected
+                  </span>
+                )}
               </div>
             </div>
 
             {/* Metric 4: First Feature Use */}
-            <div style={{ background: 'rgba(15, 23, 42, 0.4)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '16px', padding: '16px' }}>
+            <div style={{
+              background: (currentTenantMetrics.first_feature_use?.overall || 0) > 0 ? 'rgba(15, 23, 42, 0.65)' : 'rgba(15, 23, 42, 0.4)',
+              border: (currentTenantMetrics.first_feature_use?.overall || 0) > 0 ? '1px solid rgba(245, 158, 11, 0.25)' : '1px solid rgba(255, 255, 255, 0.08)',
+              borderRadius: '16px',
+              padding: '16px'
+            }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                 <span style={{ fontSize: '13px', fontWeight: '700', color: '#94a3b8' }}>First Feature Use</span>
                 <span style={{ fontSize: '20px' }}>⚡</span>
               </div>
-              <div style={{ fontSize: '26px', fontWeight: '800', color: '#94a3b8', letterSpacing: '-0.02em' }}>
-                0
+              <div style={{ fontSize: '26px', fontWeight: '800', color: (currentTenantMetrics.first_feature_use?.today || 0) > 0 ? '#fbbf24' : '#94a3b8', letterSpacing: '-0.02em' }}>
+                {Number(currentTenantMetrics.first_feature_use?.today || 0).toLocaleString()}
                 <span style={{ fontSize: '13px', fontWeight: '600', color: '#64748b', marginLeft: '6px' }}>today</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
-                <span style={{ fontSize: '12px', color: '#64748b' }}>
-                  Overall: <strong style={{ color: '#94a3b8' }}>0</strong>
+                <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+                  Overall: <strong style={{ color: '#f1f5f9' }}>{Number(currentTenantMetrics.first_feature_use?.overall || 0).toLocaleString()}</strong>
                 </span>
-                <span style={{ fontSize: '10px', color: '#94a3b8', background: 'rgba(148, 163, 184, 0.1)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(148, 163, 184, 0.2)' }}>
-                  Coming Soon
-                </span>
+                {(currentTenantMetrics.first_feature_use?.connected || (currentTenantMetrics.first_feature_use?.overall || 0) > 0) ? (
+                  <span style={{ fontSize: '10px', color: '#34d399', background: 'rgba(52, 211, 153, 0.12)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(52, 211, 153, 0.3)' }}>
+                    Live Telemetry
+                  </span>
+                ) : (
+                  <span style={{ fontSize: '10px', color: '#f87171', background: 'rgba(248, 113, 113, 0.1)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(248, 113, 113, 0.25)' }}>
+                    Not Connected
+                  </span>
+                )}
               </div>
             </div>
 
             {/* Metric 5: Paid Page Visit */}
-            <div style={{ background: 'rgba(15, 23, 42, 0.4)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '16px', padding: '16px' }}>
+            <div style={{
+              background: (currentTenantMetrics.paid_page_visit?.overall || 0) > 0 ? 'rgba(15, 23, 42, 0.65)' : 'rgba(15, 23, 42, 0.4)',
+              border: (currentTenantMetrics.paid_page_visit?.overall || 0) > 0 ? '1px solid rgba(236, 72, 153, 0.25)' : '1px solid rgba(255, 255, 255, 0.08)',
+              borderRadius: '16px',
+              padding: '16px'
+            }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                 <span style={{ fontSize: '13px', fontWeight: '700', color: '#94a3b8' }}>Paid Page Visits</span>
                 <span style={{ fontSize: '20px' }}>💳</span>
               </div>
-              <div style={{ fontSize: '26px', fontWeight: '800', color: '#94a3b8', letterSpacing: '-0.02em' }}>
-                0
+              <div style={{ fontSize: '26px', fontWeight: '800', color: (currentTenantMetrics.paid_page_visit?.today || 0) > 0 ? '#f472b6' : '#94a3b8', letterSpacing: '-0.02em' }}>
+                {Number(currentTenantMetrics.paid_page_visit?.today || 0).toLocaleString()}
                 <span style={{ fontSize: '13px', fontWeight: '600', color: '#64748b', marginLeft: '6px' }}>today</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
-                <span style={{ fontSize: '12px', color: '#64748b' }}>
-                  Overall: <strong style={{ color: '#94a3b8' }}>0</strong>
+                <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+                  Overall: <strong style={{ color: '#f1f5f9' }}>{Number(currentTenantMetrics.paid_page_visit?.overall || 0).toLocaleString()}</strong>
                 </span>
-                <span style={{ fontSize: '10px', color: '#94a3b8', background: 'rgba(148, 163, 184, 0.1)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(148, 163, 184, 0.2)' }}>
-                  Coming Soon
-                </span>
+                {(currentTenantMetrics.paid_page_visit?.connected || (currentTenantMetrics.paid_page_visit?.overall || 0) > 0) ? (
+                  <span style={{ fontSize: '10px', color: '#34d399', background: 'rgba(52, 211, 153, 0.12)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(52, 211, 153, 0.3)' }}>
+                    Live Telemetry
+                  </span>
+                ) : (
+                  <span style={{ fontSize: '10px', color: '#f87171', background: 'rgba(248, 113, 113, 0.1)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(248, 113, 113, 0.25)' }}>
+                    Not Connected
+                  </span>
+                )}
               </div>
             </div>
 
             {/* Metric 6: Conversations */}
-            <div style={{ background: 'rgba(15, 23, 42, 0.4)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '16px', padding: '16px' }}>
+            <div style={{
+              background: (currentTenantMetrics.conversations?.overall || 0) > 0 ? 'rgba(15, 23, 42, 0.65)' : 'rgba(15, 23, 42, 0.4)',
+              border: (currentTenantMetrics.conversations?.overall || 0) > 0 ? '1px solid rgba(167, 139, 250, 0.25)' : '1px solid rgba(255, 255, 255, 0.08)',
+              borderRadius: '16px',
+              padding: '16px'
+            }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                 <span style={{ fontSize: '13px', fontWeight: '700', color: '#94a3b8' }}>Conversations</span>
                 <span style={{ fontSize: '20px' }}>💬</span>
               </div>
-              <div style={{ fontSize: '26px', fontWeight: '800', color: '#94a3b8', letterSpacing: '-0.02em' }}>
-                0
+              <div style={{ fontSize: '26px', fontWeight: '800', color: (currentTenantMetrics.conversations?.today || 0) > 0 ? '#a78bfa' : '#94a3b8', letterSpacing: '-0.02em' }}>
+                {Number(currentTenantMetrics.conversations?.today || 0).toLocaleString()}
                 <span style={{ fontSize: '13px', fontWeight: '600', color: '#64748b', marginLeft: '6px' }}>today</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
-                <span style={{ fontSize: '12px', color: '#64748b' }}>
-                  Overall: <strong style={{ color: '#94a3b8' }}>0</strong>
+                <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+                  Overall: <strong style={{ color: '#f1f5f9' }}>{Number(currentTenantMetrics.conversations?.overall || 0).toLocaleString()}</strong>
                 </span>
-                <span style={{ fontSize: '10px', color: '#94a3b8', background: 'rgba(148, 163, 184, 0.1)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(148, 163, 184, 0.2)' }}>
-                  Coming Soon
-                </span>
+                {(currentTenantMetrics.conversations?.connected || (currentTenantMetrics.conversations?.overall || 0) > 0) ? (
+                  <span style={{ fontSize: '10px', color: '#34d399', background: 'rgba(52, 211, 153, 0.12)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(52, 211, 153, 0.3)' }}>
+                    Live Telemetry
+                  </span>
+                ) : (
+                  <span style={{ fontSize: '10px', color: '#f87171', background: 'rgba(248, 113, 113, 0.1)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(248, 113, 113, 0.25)' }}>
+                    Not Connected
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -528,7 +560,7 @@ export const Overview = () => {
           <div style={{ marginTop: '14px', fontSize: '11px', color: '#64748b', display: 'flex', alignItems: 'center', gap: '6px' }}>
             <span>ℹ️</span>
             <span>
-              Real-time telemetry for <strong>{currentTenantInfo.name}</strong>. Android, iOS downloads, and website view metrics are actively synced. First feature use, paid page visits, and conversations are tracked as 0 pending SDK integration.
+              Showing verified live telemetry for <strong>{currentTenantInfo.name}</strong> via store sync and <code>/api/telemetry/event</code>. Any metric labeled <strong>Not Connected</strong> has no active telemetry feed yet and reports 0.
             </span>
           </div>
         </div>
