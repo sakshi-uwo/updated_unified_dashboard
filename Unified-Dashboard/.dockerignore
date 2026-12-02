@@ -1,0 +1,25 @@
+# Git
+.git
+.gitignore
+.github
+
+# Python backend (migrated to Service 1 UWO-B)
+backend/
+
+# Node / Frontend artifacts
+frontend/node_modules
+frontend/dist
+.npm
+
+# Environment & Config files
+.env
+backend/.env
+frontend/.env.local
+*.log
+
+# Deployment & Documentation
+*.md
+deploy-cloudrun.sh
+deploy-cloudrun.ps1
+cloudbuild.yaml
+docker-compose.yml
