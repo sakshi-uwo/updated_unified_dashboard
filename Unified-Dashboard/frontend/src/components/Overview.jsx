@@ -191,6 +191,46 @@ export const Overview = () => {
     { code: 'aieducation', name: 'AI Education', icon: '/images/ai-education-logo.png', isImage: true },
   ];
 
+  const renderBreakdownPills = (items = [], accentColor = '#fbbf24', borderColor = 'rgba(251, 191, 36, 0.25)', bgColor = 'rgba(251, 191, 36, 0.1)') => {
+    if (!Array.isArray(items) || items.length === 0) return null;
+    return (
+      <div style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px solid rgba(255, 255, 255, 0.06)', display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+        {items.slice(0, 4).map((item) => (
+          <span
+            key={item.name}
+            title={`${item.name}: ${item.today} today, ${item.overall} overall`}
+            style={{
+              fontSize: '10.5px',
+              fontWeight: '600',
+              color: accentColor,
+              background: bgColor,
+              border: `1px solid ${borderColor}`,
+              borderRadius: '6px',
+              padding: '2px 7px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              maxWidth: '100%',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            <span>{item.label || item.name}</span>
+            <strong style={{ color: '#f8fafc' }}>
+              {item.today > 0 ? `${item.today}d / ${item.overall}` : item.overall}
+            </strong>
+          </span>
+        ))}
+        {items.length > 4 && (
+          <span style={{ fontSize: '10px', color: '#94a3b8', padding: '2px 4px' }}>
+            +{items.length - 4} more
+          </span>
+        )}
+      </div>
+    );
+  };
+
   const currentTenantMetrics = tenantMetrics[selectedTenant] || DEFAULT_TENANT_METRICS[selectedTenant] || DEFAULT_TENANT_METRICS.aisa;
   const currentTenantInfo = appTenants.find(a => a.code === selectedTenant) || appTenants[0];
 
@@ -492,6 +532,7 @@ export const Overview = () => {
                   </span>
                 )}
               </div>
+              {renderBreakdownPills(currentTenantMetrics.first_feature_use?.features, '#fcd34d', 'rgba(245, 158, 11, 0.3)', 'rgba(245, 158, 11, 0.12)')}
             </div>
 
             {/* Metric 5: Paid Page Visit */}
@@ -523,6 +564,7 @@ export const Overview = () => {
                   </span>
                 )}
               </div>
+              {renderBreakdownPills(currentTenantMetrics.paid_page_visit?.pages, '#f9a8d4', 'rgba(236, 72, 153, 0.3)', 'rgba(236, 72, 153, 0.12)')}
             </div>
 
             {/* Metric 6: Conversations */}
@@ -554,6 +596,7 @@ export const Overview = () => {
                   </span>
                 )}
               </div>
+              {renderBreakdownPills(currentTenantMetrics.conversations?.types, '#c4b5fd', 'rgba(139, 92, 246, 0.3)', 'rgba(139, 92, 246, 0.12)')}
             </div>
           </div>
 

@@ -504,17 +504,35 @@ router.get('/event/summary', async (req, res) => {
     const todayIst = getIstDateString(new Date());
     const istMidnight = new Date(`${todayIst}T00:00:00.000+05:30`);
 
-    const rows = await db.collection('telemetry_events').aggregate([
-      {
-        $group: {
-          _id: { app_code: '$app_code', event_name: '$event_name' },
-          overall: { $sum: 1 },
-          today: {
-            $sum: { $cond: [{ $gte: ['$created_at', istMidnight] }, 1, 0] }
+    const [rows, featureRows] = await Promise.all([
+      db.collection('telemetry_events').aggregate([
+        {
+          $group: {
+            _id: { app_code: '$app_code', event_name: '$event_name' },
+            overall: { $sum: 1 },
+            today: {
+              $sum: { $cond: [{ $gte: ['$created_at', istMidnight] }, 1, 0] }
+            }
           }
         }
-      }
-    ]).toArray();
+      ]).toArray(),
+      db.collection('telemetry_events').aggregate([
+        { $match: { event_name: 'first_feature_use' } },
+        {
+          $group: {
+            _id: {
+              app_code: '$app_code',
+              feature_name: { $ifNull: ['$metadata.feature_name', 'general_feature'] }
+            },
+            overall: { $sum: 1 },
+            today: {
+              $sum: { $cond: [{ $gte: ['$created_at', istMidnight] }, 1, 0] }
+            }
+          }
+        },
+        { $sort: { overall: -1 } }
+      ]).toArray()
+    ]);
 
     const byApp = {};
     for (const r of rows) {
@@ -522,6 +540,13 @@ router.get('/event/summary', async (req, res) => {
       const ev = r._id?.event_name || 'unknown';
       if (!byApp[app]) byApp[app] = {};
       byApp[app][ev] = { today: r.today, overall: r.overall };
+    }
+    for (const fr of featureRows) {
+      const app = fr._id?.app_code || 'general';
+      const feat = fr._id?.feature_name || 'general_feature';
+      if (!byApp[app]) byApp[app] = {};
+      if (!byApp[app].features_breakdown) byApp[app].features_breakdown = {};
+      byApp[app].features_breakdown[feat] = { today: fr.today, overall: fr.overall };
     }
 
     return res.json({ success: true, date_ist: todayIst, summary: byApp });

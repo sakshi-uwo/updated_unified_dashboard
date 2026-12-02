@@ -2038,7 +2038,7 @@ router.get(['/tenant-metrics', '/analytics/tenant-metrics'], verifyAdminToken, a
     } catch (e) {}
     const startOfTodayIst = new Date(`${todayStr}T00:00:00+05:30`);
 
-    const [telemetryEventRows, chatOverallRows, chatTodayRows] = await Promise.all([
+    const [telemetryEventRows, chatOverallRows, chatTodayRows, featureBreakdownRows, paidPageBreakdownRows, convTypeBreakdownRows] = await Promise.all([
       db.collection('telemetry_events').aggregate([
         {
           $group: {
@@ -2083,8 +2083,102 @@ router.get(['/tenant-metrics', '/analytics/tenant-metrics'], verifyAdminToken, a
             }
           }
         }
+      ]).toArray().catch(() => []),
+      db.collection('telemetry_events').aggregate([
+        { $match: { event_name: 'first_feature_use' } },
+        {
+          $group: {
+            _id: {
+              app_code: { $toLower: { $ifNull: ['$app_code', 'general'] } },
+              feature_name: {
+                $ifNull: [
+                  '$metadata.feature_name',
+                  { $ifNull: ['$metadata.feature', 'general_feature'] }
+                ]
+              }
+            },
+            overall: { $sum: 1 },
+            today: { $sum: { $cond: [{ $gte: ['$created_at', startOfTodayIst] }, 1, 0] } }
+          }
+        },
+        { $sort: { overall: -1, today: -1 } }
+      ]).toArray().catch(() => []),
+      db.collection('telemetry_events').aggregate([
+        { $match: { event_name: 'paid_page_visit' } },
+        {
+          $group: {
+            _id: {
+              app_code: { $toLower: { $ifNull: ['$app_code', 'general'] } },
+              page_path: {
+                $ifNull: [
+                  '$metadata.page_path',
+                  { $ifNull: ['$metadata.page', '/pricing'] }
+                ]
+              }
+            },
+            overall: { $sum: 1 },
+            today: { $sum: { $cond: [{ $gte: ['$created_at', startOfTodayIst] }, 1, 0] } }
+          }
+        },
+        { $sort: { overall: -1, today: -1 } }
+      ]).toArray().catch(() => []),
+      db.collection('telemetry_events').aggregate([
+        { $match: { event_name: 'conversation_started' } },
+        {
+          $group: {
+            _id: {
+              app_code: { $toLower: { $ifNull: ['$app_code', 'general'] } },
+              conv_type: {
+                $ifNull: [
+                  '$metadata.conversation_type',
+                  { $ifNull: ['$metadata.chat_type', 'general'] }
+                ]
+              }
+            },
+            overall: { $sum: 1 },
+            today: { $sum: { $cond: [{ $gte: ['$created_at', startOfTodayIst] }, 1, 0] } }
+          }
+        },
+        { $sort: { overall: -1, today: -1 } }
       ]).toArray().catch(() => [])
     ]);
+
+    function formatBreakdownLabel(raw) {
+      const s = String(raw || '').trim();
+      if (!s) return 'General';
+      if (s.startsWith('/')) return s;
+      return s
+        .replace(/[_-]+/g, ' ')
+        .replace(/\b\w/g, ch => ch.toUpperCase())
+        .replace(/\bAi\b/g, 'AI');
+    }
+
+    function buildBreakdownMap(rows, fieldKey) {
+      const map = {};
+      for (const r of rows) {
+        const code = normalizeTenantCode(r._id?.app_code);
+        const rawName = String(r._id?.[fieldKey] || 'general').trim() || 'general';
+        if (!map[code]) map[code] = new Map();
+        const existing = map[code].get(rawName) || {
+          name: rawName,
+          label: formatBreakdownLabel(rawName),
+          today: 0,
+          overall: 0
+        };
+        existing.today += Number(r.today || 0);
+        existing.overall += Number(r.overall || 0);
+        map[code].set(rawName, existing);
+      }
+      const out = {};
+      for (const [code, innerMap] of Object.entries(map)) {
+        out[code] = Array.from(innerMap.values()).sort((a, b) => b.overall - a.overall || b.today - a.today);
+      }
+      return out;
+    }
+
+    const featureBreakdownMap = buildBreakdownMap(featureBreakdownRows, 'feature_name');
+    const paidPageBreakdownMap = buildBreakdownMap(paidPageBreakdownRows, 'page_path');
+    const convTypeBreakdownMap = buildBreakdownMap(convTypeBreakdownRows, 'conv_type');
 
     const eventsMap = {};
     for (const r of telemetryEventRows) {
@@ -2199,17 +2293,20 @@ router.get(['/tenant-metrics', '/analytics/tenant-metrics'], verifyAdminToken, a
             first_feature_use: {
               today: featStat.today,
               overall: featStat.overall,
-              connected: featConnected
+              connected: featConnected,
+              features: featureBreakdownMap[code] || []
             },
             paid_page_visit: {
               today: paidStat.today,
               overall: paidStat.overall,
-              connected: paidConnected
+              connected: paidConnected,
+              pages: paidPageBreakdownMap[code] || []
             },
             conversations: {
               today: convToday,
               overall: convOverall,
-              connected: convConnected
+              connected: convConnected,
+              types: convTypeBreakdownMap[code] || []
             }
           }
         ];
