@@ -1,7 +1,8 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../config/api';
 import { TableScroller } from './TableScroller';
+import { getCached, setCached, hasCached, useDashboardRefresh } from '../utils/dashboardCache';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -105,46 +106,92 @@ export const UnifiedAnalytics = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Sub-tab data states
-  const [overviewData, setOverviewData] = useState(null);
-  const [webData, setWebData] = useState(null);
-  const [gcpData, setGcpData] = useState(null);
-  const [activityData, setActivityData] = useState(null);
+  // Sub-tab data states (hydrated from persistent cache for 0ms open & zero blanking)
+  const [overviewData, setOverviewData] = useState(() => getCached('ua:overview:all:30', null));
+  const [webData, setWebData] = useState(() => getCached('ua:web:all:30', null));
+  const [gcpData, setGcpData] = useState(() => getCached('ua:gcp:48', null));
+  const [activityData, setActivityData] = useState(() => getCached('ua:activity:all:30', null));
   const [lastSynced, setLastSynced] = useState(null);
 
   const daysParam = dateRange === '24h' ? 1 : dateRange === '7d' ? 7 : dateRange === '90d' ? 90 : 30;
+  const uaReqIdRef = useRef(0);
 
-  const fetchTabData = async () => {
-    setLoading(true);
+  const getActiveCacheKey = (sub = activeSubTab, code = appCode, days = daysParam) => {
+    if (sub === 'backend_monitoring') return `ua:gcp:${dateRange === '24h' ? 24 : 48}`;
+    return `ua:${sub}:${code}:${days}`;
+  };
+
+  const fetchTabData = useCallback(async (isBackground = false) => {
+    const reqId = ++uaReqIdRef.current;
+    const cacheKey = getActiveCacheKey();
+    const hasExisting = Boolean(
+      (activeSubTab === 'overview' && overviewData) ||
+      (activeSubTab === 'web' && webData) ||
+      (activeSubTab === 'backend_monitoring' && gcpData) ||
+      (activeSubTab === 'user_activity' && activityData)
+    );
+    // Never blank previous data when refreshing or switching filters
+    if (!isBackground && !hasExisting) setLoading(true);
     try {
       if (activeSubTab === 'overview') {
         const res = await authFetch(`/api/admin/unified-analytics/overview?app_code=${appCode}&days=${daysParam}`);
-        if (res.ok) setOverviewData(await res.json());
+        if (res.ok && reqId === uaReqIdRef.current) {
+          const json = await res.json();
+          setOverviewData(json);
+          setCached(cacheKey, json);
+        }
       } else if (activeSubTab === 'web') {
         const res = await authFetch(`/api/admin/unified-analytics/web?app_code=${appCode}&days=${daysParam}`);
-        if (res.ok) setWebData(await res.json());
+        if (res.ok && reqId === uaReqIdRef.current) {
+          const json = await res.json();
+          setWebData(json);
+          setCached(cacheKey, json);
+        }
       } else if (activeSubTab === 'backend_monitoring') {
         const res = await authFetch(`/api/admin/unified-analytics/backend-monitoring?hours=${dateRange === '24h' ? 24 : 48}`);
-        if (res.ok) setGcpData(await res.json());
+        if (res.ok && reqId === uaReqIdRef.current) {
+          const json = await res.json();
+          setGcpData(json);
+          setCached(cacheKey, json);
+        }
       } else if (activeSubTab === 'user_activity') {
         const res = await authFetch(`/api/admin/unified-analytics/user-activity?app_code=${appCode}&days=${daysParam}`);
-        if (res.ok) setActivityData(await res.json());
+        if (res.ok && reqId === uaReqIdRef.current) {
+          const json = await res.json();
+          setActivityData(json);
+          setCached(cacheKey, json);
+        }
       }
     } catch (err) {
       console.error('Failed to fetch unified analytics:', err);
-      setFeedback({ type: 'error', message: 'Failed to load telemetry data.' });
+      if (!isBackground) setFeedback({ type: 'error', message: 'Failed to load telemetry data.' });
     } finally {
-      setLoading(false);
-      setLastSynced(new Date());
+      if (reqId === uaReqIdRef.current) {
+        setLoading(false);
+        setLastSynced(new Date());
+      }
     }
-  };
+  }, [activeSubTab, appCode, daysParam, dateRange, authFetch]);
 
+  // Cache-first load: serve cached data at 0ms with zero auto-fetch on open
   useEffect(() => {
-    fetchTabData();
-    // Auto-refresh every 5 minutes silently
-    const interval = setInterval(fetchTabData, 5 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, [activeSubTab, appCode, dateRange]);
+    const cacheKey = getActiveCacheKey();
+    if (hasCached(cacheKey)) {
+      const cached = getCached(cacheKey, null);
+      if (activeSubTab === 'overview') setOverviewData(cached);
+      else if (activeSubTab === 'web') setWebData(cached);
+      else if (activeSubTab === 'backend_monitoring') setGcpData(cached);
+      else if (activeSubTab === 'user_activity') setActivityData(cached);
+      setLoading(false);
+    } else {
+      fetchTabData(false);
+    }
+  }, [activeSubTab, appCode, dateRange, fetchTabData]);
+
+  // Only 2 refresh triggers: (1) Manual Refresh button, (2) Silent 30-min auto-refresh
+  useDashboardRefresh(() => {
+    fetchTabData(true);
+  });
 
   const handleSyncAll = async () => {
     setSyncing(true);

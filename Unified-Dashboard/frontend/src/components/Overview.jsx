@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { getCached, setCached, hasCached, useDashboardRefresh } from '../utils/dashboardCache';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -53,50 +54,64 @@ const DEFAULT_TENANT_METRICS = {
 
 export const Overview = () => {
   const { authFetch } = useAuth();
-  const [stats, setStats] = useState(null);
-  const [telemetry, setTelemetry] = useState(null);
-  const [playAnalytics, setPlayAnalytics] = useState(null);
-  const [tenantMetrics, setTenantMetrics] = useState(DEFAULT_TENANT_METRICS);
+  const [stats, setStats] = useState(() => getCached('overview:stats', null));
+  const [telemetry, setTelemetry] = useState(() => getCached('overview:telemetry', null));
+  const [playAnalytics, setPlayAnalytics] = useState(() => getCached('overview:play', null));
+  const [tenantMetrics, setTenantMetrics] = useState(() => {
+    const cached = getCached('overview:tenants', null);
+    return cached ? { ...DEFAULT_TENANT_METRICS, ...cached } : DEFAULT_TENANT_METRICS;
+  });
   const [selectedTenant, setSelectedTenant] = useState('aisa');
   const [showTenantPanel, setShowTenantPanel] = useState(true);
-  const [revenueTrend, setRevenueTrend] = useState([]);
   const [trendPeriod, setTrendPeriod] = useState('30d');
-  const [loading, setLoading] = useState(true);
+  const [revenueTrend, setRevenueTrend] = useState(() => getCached('overview:trend:30d', []));
+  const [loading, setLoading] = useState(() => !hasCached('overview:stats'));
 
-  const fetchStats = async () => {
+  const fetchStats = useCallback(async (force = false) => {
     try {
-      // 1. Fetch main stats immediately so dashboard renders in milliseconds
+      const qsForce = force ? '?force=true' : '';
+      // 1. Main stats (never clears previous stats)
       authFetch('/api/admin/stats')
         .then(async (res) => {
-          if (res.ok) setStats(await res.json());
+          if (res.ok) {
+            const data = await res.json();
+            setStats(data);
+            setCached('overview:stats', data);
+          }
         })
         .catch((err) => console.warn('[Overview] Stats error:', err))
         .finally(() => setLoading(false));
 
-      // 2. Fetch AI telemetry concurrently
+      // 2. AI telemetry
       authFetch('/api/telemetry/overview')
         .then(async (res) => {
-          if (res.ok) setTelemetry(await res.json());
+          if (res.ok) {
+            const data = await res.json();
+            setTelemetry(data);
+            setCached('overview:telemetry', data);
+          }
         })
         .catch((err) => console.warn('[Overview] Telemetry error:', err));
 
-      // 3. Fetch Google Play & App Store analytics concurrently
-      authFetch('/api/admin/analytics/google-play/overview?app_codes=aisa,ailegal,uwoconnect')
+      // 3. Google Play & App Store analytics
+      authFetch(`/api/admin/analytics/google-play/overview?app_codes=aisa,ailegal,uwoconnect${force ? '&force=true' : ''}`)
         .then(async (res) => {
           if (res.ok) {
             const pData = await res.json();
             setPlayAnalytics(pData.data);
+            setCached('overview:play', pData.data);
           }
         })
         .catch((err) => console.warn('[Overview] Store analytics error:', err));
 
-      // 4. Fetch Connected Application Tenant Metrics
-      authFetch('/api/admin/tenant-metrics')
+      // 4. Connected Application Tenant Metrics
+      authFetch(`/api/admin/tenant-metrics${qsForce}`)
         .then(async (res) => {
           if (res.ok) {
             const tData = await res.json();
             if (tData?.tenants) {
               setTenantMetrics(prev => ({ ...prev, ...tData.tenants }));
+              setCached('overview:tenants', tData.tenants);
             }
           }
         })
@@ -105,56 +120,76 @@ export const Overview = () => {
       console.error('Failed to fetch overview data:', err);
       setLoading(false);
     }
-  };
+  }, [authFetch]);
 
-  const fetchRevenueTrend = async (period = '30d') => {
+  const fetchRevenueTrend = useCallback(async (period = '30d') => {
     try {
       const res = await authFetch(`/api/admin/revenue/trend?period=${period}`);
       if (res.ok) {
         const json = await res.json();
         if (json && Array.isArray(json.data)) {
           setRevenueTrend(json.data);
+          setCached(`overview:trend:${period}`, json.data);
         }
       }
     } catch (e) {
       console.warn('[Overview] Revenue trend error:', e);
     }
-  };
+  }, [authFetch]);
 
+  // Cache-first on open: never auto-loads if previous snapshot is already cached
   useEffect(() => {
-    fetchStats();
-  }, []);
+    if (!hasCached('overview:stats') || !hasCached('overview:tenants')) {
+      fetchStats(false);
+    } else {
+      setLoading(false);
+    }
+  }, [fetchStats]);
 
+  // Period change: serve cached period instantly (0ms), fetch only if that period isn't cached yet
   useEffect(() => {
+    const cacheKey = `overview:trend:${trendPeriod}`;
+    const cachedTrend = getCached(cacheKey, null);
+    if (cachedTrend) {
+      setRevenueTrend(cachedTrend);
+    } else {
+      fetchRevenueTrend(trendPeriod);
+    }
+  }, [trendPeriod, fetchRevenueTrend]);
+
+  // Only 2 refresh triggers: (1) Manual Refresh button, (2) Silent 30-min auto-refresh
+  useDashboardRefresh(({ source }) => {
+    fetchStats(source === 'manual');
     fetchRevenueTrend(trendPeriod);
-  }, [trendPeriod]);
+  });
 
-  const chartLabels = revenueTrend.length > 0
-    ? revenueTrend.map((p) => p.label || (p.date ? p.date.slice(5) : ''))
-    : ['Today'];
+  const chartData = useMemo(() => {
+    const chartLabels = revenueTrend.length > 0
+      ? revenueTrend.map((p) => p.label || (p.date ? p.date.slice(5) : ''))
+      : ['Today'];
+    const chartPoints = revenueTrend.length > 0
+      ? revenueTrend.map((p) => p.gross || p.net || 0)
+      : [stats?.total_revenue || 0];
 
-  const chartPoints = revenueTrend.length > 0
-    ? revenueTrend.map((p) => p.gross || p.net || 0)
-    : [stats?.total_revenue || 0];
+    return {
+      labels: chartLabels,
+      datasets: [
+        {
+          label: 'Gross Revenue (₹)',
+          data: chartPoints,
+          borderColor: '#6366f1',
+          backgroundColor: 'rgba(99, 102, 241, 0.15)',
+          fill: true,
+          tension: 0.35,
+          pointBackgroundColor: '#8b5cf6',
+          pointRadius: revenueTrend.length > 30 ? 1 : 3,
+          pointHoverRadius: 6,
+        },
+      ],
+    };
+  }, [revenueTrend, stats?.total_revenue]);
 
-  const chartData = {
-    labels: chartLabels,
-    datasets: [
-      {
-        label: 'Gross Revenue (₹)',
-        data: chartPoints,
-        borderColor: '#6366f1',
-        backgroundColor: 'rgba(99, 102, 241, 0.15)',
-        fill: true,
-        tension: 0.35,
-        pointBackgroundColor: '#8b5cf6',
-        pointRadius: revenueTrend.length > 30 ? 1 : 3,
-        pointHoverRadius: 6,
-      },
-    ],
-  };
-
-  const chartOptions = {
+  const chartOptions = useMemo(() => ({
     responsive: true,
     maintainAspectRatio: false,
     plugins: {
@@ -175,7 +210,7 @@ export const Overview = () => {
         grid: { color: 'rgba(255,255,255,0.05)' }
       },
     },
-  };
+  }), []);
 
   if (loading && !stats) {
     return <div style={{ color: 'var(--text-muted)' }}>Loading platform analytics...</div>;
@@ -349,12 +384,11 @@ export const Overview = () => {
       {showTenantPanel && currentTenantMetrics && (
         <div
           style={{
-            background: 'linear-gradient(135deg, rgba(30, 41, 59, 0.7) 0%, rgba(15, 23, 42, 0.85) 100%)',
+            background: 'linear-gradient(135deg, rgba(22, 30, 48, 0.94) 0%, rgba(15, 23, 42, 0.96) 100%)',
             border: '1px solid rgba(99, 102, 241, 0.3)',
             borderRadius: '20px',
             padding: '20px 24px',
             marginBottom: '24px',
-            backdropFilter: 'blur(16px)',
             boxShadow: '0 12px 32px -8px rgba(0, 0, 0, 0.5)'
           }}
         >

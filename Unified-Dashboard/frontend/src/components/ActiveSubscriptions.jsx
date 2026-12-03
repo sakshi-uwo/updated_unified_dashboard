@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { TableScroller } from './TableScroller';
+import { getCached, setCached, hasCached, useDashboardRefresh } from '../utils/dashboardCache';
 
 const CANONICAL_PRODUCTS = [
   { product_code: 'all', name: 'All Products', icon: '💎', active_count: 0, total_count: 0, mrr: 0, arr: 0, renewal_rate: 0, primary_platform: 'Multi-Gateway' },
@@ -11,8 +12,10 @@ const CANONICAL_PRODUCTS = [
 export const ActiveSubscriptions = ({ initialSearch = '', onJumpToTx = null }) => {
   const { authFetch } = useAuth();
 
-  // State
-  const [loading, setLoading] = useState(true);
+  const initialSubsCache = getCached('subs:all:all:all::1:25', null);
+
+  // State (hydrated from persistent cache for 0ms open & zero blanking)
+  const [loading, setLoading] = useState(!initialSubsCache);
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState(null);
   const [actionLoadingId, setActionLoadingId] = useState(null);
@@ -31,11 +34,11 @@ export const ActiveSubscriptions = ({ initialSearch = '', onJumpToTx = null }) =
   const [pageSize, setPageSize] = useState(25);
 
   // Data
-  const [subscriptions, setSubscriptions] = useState([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [totalActiveCount, setTotalActiveCount] = useState(0);
-  const [productSummaries, setProductSummaries] = useState(CANONICAL_PRODUCTS);
-  const [metrics, setMetrics] = useState({
+  const [subscriptions, setSubscriptions] = useState(initialSubsCache?.subscriptions || []);
+  const [totalCount, setTotalCount] = useState(initialSubsCache?.totalCount || 0);
+  const [totalActiveCount, setTotalActiveCount] = useState(initialSubsCache?.totalActiveCount || 0);
+  const [productSummaries, setProductSummaries] = useState(initialSubsCache?.productSummaries || CANONICAL_PRODUCTS);
+  const [metrics, setMetrics] = useState(initialSubsCache?.metrics || {
     total_subscriptions: 0,
     total_active_subscriptions: 0,
     total_expired_subscriptions: 0,
@@ -48,7 +51,7 @@ export const ActiveSubscriptions = ({ initialSearch = '', onJumpToTx = null }) =
     by_platform: []
   });
   const [selectedSub, setSelectedSub] = useState(null);
-  const [lastRefreshedAt, setLastRefreshedAt] = useState(new Date());
+  const [lastRefreshedAt, setLastRefreshedAt] = useState(() => initialSubsCache?.ts ? new Date(initialSubsCache.ts) : new Date());
 
   // Debounce search query input (300ms)
   useEffect(() => {
@@ -68,9 +71,11 @@ export const ActiveSubscriptions = ({ initialSearch = '', onJumpToTx = null }) =
     }
   }, [initialSearch]);
 
-  // Fetch subscriptions and metrics
+  const subsCacheKey = `subs:${selectedProduct}:${selectedPlatform}:${selectedStatus}:${debouncedSearch}:${page}:${pageSize}`;
+
+  // Fetch subscriptions and metrics (never wipes previous visible data)
   const fetchSubscriptionsData = useCallback(async (isBackground = false) => {
-    if (!isBackground) setLoading(true);
+    if (!isBackground && !hasCached(subsCacheKey) && subscriptions.length === 0) setLoading(true);
     try {
       const queryParams = new URLSearchParams({
         product: selectedProduct,
@@ -86,15 +91,25 @@ export const ActiveSubscriptions = ({ initialSearch = '', onJumpToTx = null }) =
         authFetch(`/api/admin/revenue/subscriptions/metrics?product=${selectedProduct}`)
       ]);
 
+      const nextSnap = { ts: Date.now() };
+
       if (subsRes.ok) {
         const subsData = await subsRes.json();
-        setSubscriptions(subsData.subscriptions || []);
-        setTotalCount(subsData.total !== undefined ? subsData.total : (subsData.subscriptions?.length || 0));
-        setTotalActiveCount(subsData.total_active !== undefined ? subsData.total_active : 8);
+        const subsList = subsData.subscriptions || [];
+        const nextTotal = subsData.total !== undefined ? subsData.total : subsList.length;
+        const nextActive = subsData.total_active !== undefined ? subsData.total_active : 8;
+        setSubscriptions(subsList);
+        setTotalCount(nextTotal);
+        setTotalActiveCount(nextActive);
+        nextSnap.subscriptions = subsList;
+        nextSnap.totalCount = nextTotal;
+        nextSnap.totalActiveCount = nextActive;
         if (subsData.product_summaries && subsData.product_summaries.length > 0) {
           const validCodes = ['all', 'ailegal', 'aisa'];
           const filtered = subsData.product_summaries.filter(p => validCodes.includes(p.product_code));
-          setProductSummaries(filtered.length > 0 ? filtered : CANONICAL_PRODUCTS);
+          const resolvedSummaries = filtered.length > 0 ? filtered : CANONICAL_PRODUCTS;
+          setProductSummaries(resolvedSummaries);
+          nextSnap.productSummaries = resolvedSummaries;
         }
       }
 
@@ -102,16 +117,18 @@ export const ActiveSubscriptions = ({ initialSearch = '', onJumpToTx = null }) =
         const metricsData = await metricsRes.json();
         if (metricsData.metrics) {
           setMetrics(metricsData.metrics);
+          nextSnap.metrics = metricsData.metrics;
         }
       }
 
+      setCached(subsCacheKey, nextSnap);
       setLastRefreshedAt(new Date());
     } catch (err) {
       console.error('[ActiveSubscriptions] Error fetching subscriptions:', err);
     } finally {
-      if (!isBackground) setLoading(false);
+      setLoading(false);
     }
-  }, [authFetch, selectedProduct, selectedPlatform, selectedStatus, debouncedSearch, page, pageSize]);
+  }, [authFetch, selectedProduct, selectedPlatform, selectedStatus, debouncedSearch, page, pageSize, subsCacheKey]);
 
   // Ensure selectedProduct never points to a non-subscription product (EFV, AI Mall, UWO Web, UWO Connect)
   useEffect(() => {
@@ -121,17 +138,26 @@ export const ActiveSubscriptions = ({ initialSearch = '', onJumpToTx = null }) =
     }
   }, [selectedProduct]);
 
+  // Cache-first on open / filter change: zero auto-loading if cached
   useEffect(() => {
-    fetchSubscriptionsData();
-  }, [fetchSubscriptionsData]);
+    const cached = getCached(subsCacheKey, null);
+    if (cached) {
+      if (cached.subscriptions) setSubscriptions(cached.subscriptions);
+      if (cached.totalCount !== undefined) setTotalCount(cached.totalCount);
+      if (cached.totalActiveCount !== undefined) setTotalActiveCount(cached.totalActiveCount);
+      if (cached.productSummaries) setProductSummaries(cached.productSummaries);
+      if (cached.metrics) setMetrics(cached.metrics);
+      if (cached.ts) setLastRefreshedAt(new Date(cached.ts));
+      setLoading(false);
+    } else {
+      fetchSubscriptionsData(false);
+    }
+  }, [subsCacheKey, fetchSubscriptionsData]);
 
-  // Auto-refresh every 30 seconds
-  useEffect(() => {
-    const interval = setInterval(() => {
-      fetchSubscriptionsData(true);
-    }, 30000);
-    return () => clearInterval(interval);
-  }, [fetchSubscriptionsData]);
+  // Only 2 refresh triggers: (1) Manual Refresh button, (2) Silent 30-min auto-refresh
+  useDashboardRefresh(() => {
+    fetchSubscriptionsData(true);
+  });
 
   // Trigger Live Production Sync
   const handleTriggerSync = async () => {

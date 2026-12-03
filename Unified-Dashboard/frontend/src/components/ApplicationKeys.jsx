@@ -1,33 +1,41 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { TableScroller } from './TableScroller';
+import { getCached, setCached, hasCached, useDashboardRefresh } from '../utils/dashboardCache';
 
 export const ApplicationKeys = () => {
   const { authFetch } = useAuth();
-  const [keys, setKeys] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [keys, setKeys] = useState(() => getCached('appkeys:list', []));
+  const [loading, setLoading] = useState(() => !hasCached('appkeys:list'));
   const [showModal, setShowModal] = useState(false);
   const [appName, setAppName] = useState('');
   const [createdKey, setCreatedKey] = useState(null);
 
-  const fetchKeys = async () => {
-    setLoading(true);
+  const fetchKeys = useCallback(async (isBackground = false) => {
+    if (!isBackground && !hasCached('appkeys:list')) setLoading(true);
     try {
       const res = await authFetch('/api/applications/keys');
       if (res.ok) {
         const data = await res.json();
         setKeys(data);
+        setCached('appkeys:list', data);
       }
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
     }
-  };
+  }, [authFetch]);
 
   useEffect(() => {
-    fetchKeys();
-  }, []);
+    if (!hasCached('appkeys:list')) {
+      fetchKeys(false);
+    } else {
+      setLoading(false);
+    }
+  }, [fetchKeys]);
+
+  useDashboardRefresh(() => fetchKeys(true));
 
   const handleCreateKey = async (e) => {
     e.preventDefault();

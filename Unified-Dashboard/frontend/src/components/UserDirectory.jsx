@@ -1,31 +1,39 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { TableScroller } from './TableScroller';
+import { getCached, setCached, hasCached, useDashboardRefresh } from '../utils/dashboardCache';
 
 export const UserDirectory = () => {
   const { authFetch } = useAuth();
-  const [users, setUsers] = useState([]);
+  const [users, setUsers] = useState(() => getCached('users:list', []));
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !hasCached('users:list'));
 
-  const fetchUsers = async () => {
-    setLoading(true);
+  const fetchUsers = useCallback(async (isBackground = false) => {
+    if (!isBackground && !hasCached('users:list')) setLoading(true);
     try {
       const res = await authFetch('/api/admin/users');
       if (res.ok) {
         const data = await res.json();
         setUsers(data);
+        setCached('users:list', data);
       }
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
     }
-  };
+  }, [authFetch]);
 
   useEffect(() => {
-    fetchUsers();
-  }, []);
+    if (!hasCached('users:list')) {
+      fetchUsers(false);
+    } else {
+      setLoading(false);
+    }
+  }, [fetchUsers]);
+
+  useDashboardRefresh(() => fetchUsers(true));
 
   const filteredUsers = users.filter((u) =>
     u.name?.toLowerCase().includes(search.toLowerCase()) ||

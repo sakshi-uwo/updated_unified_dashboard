@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { UserReferralsView } from './UserReferralsView';
 import { TableScroller } from './TableScroller';
+import { getCached, setCached, hasCached, useDashboardRefresh } from '../utils/dashboardCache';
 
 export const MarketingCampaignsTab = () => {
   const { token } = useAuth();
@@ -9,18 +10,18 @@ export const MarketingCampaignsTab = () => {
   // Active Section Tab: 'user_referrals' | 'campaigns'
   const [activeSection, setActiveSection] = useState('user_referrals');
 
-  // User Referral (Earn & Refer) Data State
-  const [userReferralSummary, setUserReferralSummary] = useState(null);
-  const [userReferralLinks, setUserReferralLinks] = useState([]);
-  const [userRegistrations, setUserRegistrations] = useState([]);
-  const [userActivity, setUserActivity] = useState([]);
+  // User Referral (Earn & Refer) Data State (hydrated from persistent cache for 0ms open)
+  const [userReferralSummary, setUserReferralSummary] = useState(() => getCached('mkt:ref_summary', null));
+  const [userReferralLinks, setUserReferralLinks] = useState(() => getCached('mkt:ref_links', []));
+  const [userRegistrations, setUserRegistrations] = useState(() => getCached('mkt:ref_regs', []));
+  const [userActivity, setUserActivity] = useState(() => getCached('mkt:ref_activity', []));
   const [userReferralLoading, setUserReferralLoading] = useState(false);
 
-  // State
-  const [links, setLinks] = useState([]);
-  const [summary, setSummary] = useState(null);
-  const [config, setConfig] = useState(null);
-  const [loading, setLoading] = useState(true);
+  // State (hydrated from persistent cache for 0ms open)
+  const [links, setLinks] = useState(() => getCached('mkt:links', []));
+  const [summary, setSummary] = useState(() => getCached('mkt:summary', null));
+  const [config, setConfig] = useState(() => getCached('mkt:config', null));
+  const [loading, setLoading] = useState(() => !hasCached('mkt:links'));
   const [searchTerm, setSearchTerm] = useState('');
   const [filterProduct, setFilterProduct] = useState('all');
   const [filterPlatform, setFilterPlatform] = useState('all');
@@ -32,7 +33,7 @@ export const MarketingCampaignsTab = () => {
   const [customTargetUrl, setCustomTargetUrl] = useState('');
   const [isSmartLink, setIsSmartLink] = useState(false);
   const [useDedicatedDomain, setUseDedicatedDomain] = useState(false);
-  const [ecosystemProducts, setEcosystemProducts] = useState([]);
+  const [ecosystemProducts, setEcosystemProducts] = useState(() => getCached('mkt:products', []));
   const [campaignName, setCampaignName] = useState('');
   const [postName, setPostName] = useState('');
   const [selectedPlatforms, setSelectedPlatforms] = useState(['instagram']);
@@ -47,10 +48,11 @@ export const MarketingCampaignsTab = () => {
   const [detailsModalLink, setDetailsModalLink] = useState(null);
   const [copyFeedback, setCopyFeedback] = useState('');
 
-  // Auto-Refresh & Live Telemetry State
-  const [isLiveActive, setIsLiveActive] = useState(true);
-  const [autoRefreshCountdown, setAutoRefreshCountdown] = useState(10);
-  const [lastSynced, setLastSynced] = useState(null);
+  // Last Synced Timestamp (silent 30-min refresh runs invisibly via dashboardCache)
+  const [lastSynced, setLastSynced] = useState(() => {
+    const ts = getCached('mkt:last_synced', null);
+    return ts ? new Date(ts) : null;
+  });
 
   // Test Install Simulation Modal State
   const [testInstallModalLink, setTestInstallModalLink] = useState(null);
@@ -247,9 +249,10 @@ export const MarketingCampaignsTab = () => {
     }
   };
 
-  const fetchData = async (silent = false) => {
+  const fetchData = useCallback(async (silent = false) => {
     try {
-      if (!silent) setLoading(true);
+      // Keep previous data visible — only show initial loading if no cached links exist yet
+      if (!silent && !hasCached('mkt:links')) setLoading(true);
       const headers = { Authorization: `Bearer ${token}` };
 
       const [cfgRes, sumRes, linksRes, ecoRes] = await Promise.all([
@@ -263,37 +266,44 @@ export const MarketingCampaignsTab = () => {
         const ecoData = await ecoRes.json();
         if (ecoData.success && Array.isArray(ecoData.products)) {
           setEcosystemProducts(ecoData.products);
+          setCached('mkt:products', ecoData.products);
         }
       }
 
       if (cfgRes && cfgRes.ok) {
         const cfgData = await cfgRes.json();
         setConfig(cfgData);
+        setCached('mkt:config', cfgData);
       }
 
       if (sumRes && sumRes.ok) {
         const sumData = await sumRes.json();
         setSummary(sumData);
+        setCached('mkt:summary', sumData);
       }
 
       if (linksRes && linksRes.ok) {
         const linksData = await linksRes.json();
-        setLinks(Array.isArray(linksData) ? linksData : []);
+        const safeLinks = Array.isArray(linksData) ? linksData : [];
+        setLinks(safeLinks);
+        setCached('mkt:links', safeLinks);
       }
-      setLastSynced(new Date());
+      const now = new Date();
+      setLastSynced(now);
+      setCached('mkt:last_synced', now.toISOString());
 
       // Also refresh live user referral program data
-      fetchUserReferrals(silent);
+      fetchUserReferrals(true);
     } catch (err) {
       console.error('Error fetching marketing telemetry:', err);
     } finally {
       if (!silent) setLoading(false);
     }
-  };
+  }, [token]);
 
   const fetchUserReferrals = async (silent = false) => {
     try {
-      if (!silent) setUserReferralLoading(true);
+      if (!silent && !hasCached('mkt:ref_links')) setUserReferralLoading(true);
       const headers = { Authorization: `Bearer ${token}` };
 
       const [sumRes, linksRes, regsRes, actRes] = await Promise.all([
@@ -304,16 +314,24 @@ export const MarketingCampaignsTab = () => {
       ]);
 
       if (sumRes && sumRes.ok) {
-        setUserReferralSummary(await sumRes.json());
+        const d = await sumRes.json();
+        setUserReferralSummary(d);
+        setCached('mkt:ref_summary', d);
       }
       if (linksRes && linksRes.ok) {
-        setUserReferralLinks(await linksRes.json());
+        const d = await linksRes.json();
+        setUserReferralLinks(d);
+        setCached('mkt:ref_links', d);
       }
       if (regsRes && regsRes.ok) {
-        setUserRegistrations(await regsRes.json());
+        const d = await regsRes.json();
+        setUserRegistrations(d);
+        setCached('mkt:ref_regs', d);
       }
       if (actRes && actRes.ok) {
-        setUserActivity(await actRes.json());
+        const d = await actRes.json();
+        setUserActivity(d);
+        setCached('mkt:ref_activity', d);
       }
     } catch (err) {
       console.error('Error fetching user referrals data:', err);
@@ -338,34 +356,19 @@ export const MarketingCampaignsTab = () => {
     }
   };
 
-
+  // Cache-first on open: zero auto-loading if cached; only fetches on empty cache
   useEffect(() => {
-    fetchData();
-  }, [token]);
+    if (!hasCached('mkt:links') || !hasCached('mkt:ref_links')) {
+      fetchData(false);
+    } else {
+      setLoading(false);
+    }
+  }, [token, fetchData]);
 
-  // Real-time Auto-Refresh interval (every second decrements countdown, triggers silent update on 0)
-  useEffect(() => {
-    if (!isLiveActive) return;
-
-    const timer = setInterval(() => {
-      setAutoRefreshCountdown((prev) => {
-        if (prev <= 1) {
-          fetchData(true);
-          return 10;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, [isLiveActive, token]);
-
-  // Immediate refresh on window focus
-  useEffect(() => {
-    const onFocus = () => fetchData(true);
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [token]);
+  // Only 2 refresh triggers: (1) Manual Refresh button, (2) Silent 30-min auto-refresh
+  useDashboardRefresh(() => {
+    fetchData(true);
+  });
 
   const getShortUrl = (linkObj) => {
     if (!linkObj) return '';
@@ -798,14 +801,14 @@ export const MarketingCampaignsTab = () => {
         )}
       </div>
 
-      {/* Live Real-time Auto-Sync Status Bar */}
+      {/* Telemetry Sync Bar (Manual Refresh + Invisible 30m Background Sync) */}
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          background: isLiveActive ? 'rgba(16, 185, 129, 0.08)' : 'rgba(245, 158, 11, 0.08)',
-          border: `1px solid ${isLiveActive ? 'rgba(16, 185, 129, 0.25)' : 'rgba(245, 158, 11, 0.25)'}`,
+          background: 'rgba(16, 185, 129, 0.08)',
+          border: '1px solid rgba(16, 185, 129, 0.25)',
           borderRadius: '12px',
           padding: '8px 16px',
           marginBottom: '16px',
@@ -820,13 +823,13 @@ export const MarketingCampaignsTab = () => {
               width: '8px',
               height: '8px',
               borderRadius: '50%',
-              background: isLiveActive ? '#10B981' : '#F59E0B',
-              boxShadow: isLiveActive ? '0 0 8px #10B981' : '0 0 8px #F59E0B',
+              background: '#10B981',
+              boxShadow: '0 0 8px #10B981',
               flexShrink: 0,
             }}
           />
-          <span style={{ fontSize: '12px', color: isLiveActive ? '#34D399' : '#FBBF24', fontWeight: '800' }}>
-            {isLiveActive ? '⚡ Real-time Telemetry Active' : '⏸️ Auto-Sync Paused'}
+          <span style={{ fontSize: '12px', color: '#34D399', fontWeight: '800' }}>
+            ⚡ Telemetry Ready
           </span>
           {lastSynced && (
             <span style={{ fontSize: '11px', color: '#94A3B8' }}>
@@ -835,26 +838,6 @@ export const MarketingCampaignsTab = () => {
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          {isLiveActive && (
-            <span style={{ fontSize: '11px', color: '#94A3B8' }}>
-              Auto-refresh in <strong style={{ color: '#38BDF8', fontWeight: '800' }}>{autoRefreshCountdown}s</strong>
-            </span>
-          )}
-          <button
-            onClick={() => setIsLiveActive((prev) => !prev)}
-            style={{
-              background: 'transparent',
-              border: '1px solid #334155',
-              color: '#94A3B8',
-              borderRadius: '6px',
-              padding: '4px 10px',
-              fontSize: '11px',
-              fontWeight: '700',
-              cursor: 'pointer',
-            }}
-          >
-            {isLiveActive ? '⏸️ Pause' : '▶️ Resume'}
-          </button>
           <button
             onClick={() => fetchData(false)}
             disabled={loading}

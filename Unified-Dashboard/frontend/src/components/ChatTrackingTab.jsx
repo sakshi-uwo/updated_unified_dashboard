@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { TableScroller } from './TableScroller';
+import { getCached, setCached, hasCached, useDashboardRefresh } from '../utils/dashboardCache';
 
 // Application Configurations (Distinct Apps across Web & Mobile)
 const APP_CONFIGS = {
@@ -83,9 +84,9 @@ const APPS_LIST = [
 
 export const ChatTrackingTab = () => {
   const { authFetch } = useAuth();
-  const [telemetry, setTelemetry] = useState(null);
   const [selectedApp, setSelectedApp] = useState('ailegal'); // Defaults cleanly to AI Legal
-  const [loading, setLoading] = useState(true);
+  const [telemetry, setTelemetry] = useState(() => getCached('chat:ailegal', null));
+  const [loading, setLoading] = useState(() => !hasCached('chat:ailegal'));
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState(null);
   const [chartType, setChartType] = useState('prompts'); // 'prompts' | 'tokens'
@@ -103,20 +104,23 @@ export const ChatTrackingTab = () => {
 
   const currentConfig = APP_CONFIGS[selectedApp] || APP_CONFIGS.ailegal;
 
-  const fetchTelemetry = async (isBackground = false) => {
-    if (!isBackground) setLoading(true);
+  const fetchTelemetry = useCallback(async (isBackground = false) => {
+    const cacheKey = `chat:${selectedApp}`;
+    // Keep previous telemetry visible while refreshing — never blank the view
+    if (!isBackground && !hasCached(cacheKey) && !telemetry) setLoading(true);
     try {
       const res = await authFetch(`/api/telemetry/overview?app_code=${selectedApp}`);
       if (res.ok) {
         const data = await res.json();
         setTelemetry(data);
+        setCached(cacheKey, data);
       }
     } catch (err) {
       console.error('Failed to fetch telemetry:', err);
     } finally {
-      if (!isBackground) setLoading(false);
+      setLoading(false);
     }
-  };
+  }, [authFetch, selectedApp]);
 
   useEffect(() => {
     setUserPage(1);
@@ -124,16 +128,19 @@ export const ChatTrackingTab = () => {
     setSelectedCategory('ALL');
     setSearchQuery('');
     setExpandedUser(null);
-    fetchTelemetry();
-  }, [selectedApp]);
+    const cacheKey = `chat:${selectedApp}`;
+    if (hasCached(cacheKey)) {
+      setTelemetry(getCached(cacheKey, null));
+      setLoading(false);
+    } else {
+      fetchTelemetry(false);
+    }
+  }, [selectedApp, fetchTelemetry]);
 
-  // Periodic Auto-refresh every 45 seconds (Lightweight)
-  useEffect(() => {
-    const interval = setInterval(() => {
-      fetchTelemetry(true);
-    }, 45000);
-    return () => clearInterval(interval);
-  }, [selectedApp]);
+  // Only 2 refresh triggers: (1) Manual Refresh button, (2) Silent 30-min auto-refresh
+  useDashboardRefresh(() => {
+    fetchTelemetry(true);
+  });
 
   // Handle Manual Sync from Connected Databases
   const handleTriggerSync = async () => {

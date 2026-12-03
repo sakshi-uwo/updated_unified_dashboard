@@ -9,6 +9,16 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     base: './',
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'vendor-react': ['react', 'react-dom'],
+            'vendor-charts': ['chart.js', 'react-chartjs-2'],
+          },
+        },
+      },
+    },
 
     server: {
       port: 5174,

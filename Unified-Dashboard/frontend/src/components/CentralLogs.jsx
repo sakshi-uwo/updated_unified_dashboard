@@ -1,15 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { TableScroller } from './TableScroller';
+import { getCached, setCached, hasCached, useDashboardRefresh } from '../utils/dashboardCache';
 
 export const CentralLogs = () => {
   const { authFetch } = useAuth();
-  const [logs, setLogs] = useState([]);
   const [level, setLevel] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [logs, setLogs] = useState(() => getCached('logs:all', []));
+  const [loading, setLoading] = useState(() => !hasCached('logs:all'));
 
-  const fetchLogs = async () => {
-    setLoading(true);
+  const fetchLogs = useCallback(async (isBackground = false) => {
+    const cacheKey = `logs:${level || 'all'}`;
+    if (!isBackground && !hasCached(cacheKey) && logs.length === 0) setLoading(true);
     let url = '/api/admin/logs';
     if (level) url += `?level=${level}`;
 
@@ -18,17 +20,26 @@ export const CentralLogs = () => {
       if (res.ok) {
         const data = await res.json();
         setLogs(data);
+        setCached(cacheKey, data);
       }
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
     }
-  };
+  }, [authFetch, level]);
 
   useEffect(() => {
-    fetchLogs();
-  }, [level]);
+    const cacheKey = `logs:${level || 'all'}`;
+    if (hasCached(cacheKey)) {
+      setLogs(getCached(cacheKey, []));
+      setLoading(false);
+    } else {
+      fetchLogs(false);
+    }
+  }, [level, fetchLogs]);
+
+  useDashboardRefresh(() => fetchLogs(true));
 
   return (
     <div className="card-section">

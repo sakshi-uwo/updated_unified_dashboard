@@ -1,7 +1,8 @@
-import React, { useEffect, useState, useMemo, useRef } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { ActiveSubscriptions } from './ActiveSubscriptions';
 import { TableScroller } from './TableScroller';
+import { getCached, setCached, hasCached, useDashboardRefresh } from '../utils/dashboardCache';
 
 const getProjectLogo = (code) => {
   const c = (code || '').toLowerCase();
@@ -19,40 +20,46 @@ const getProjectLogo = (code) => {
 export const RevenuePlans = ({ defaultSubTab = 'overview' }) => {
   const { authFetch } = useAuth();
 
-  // State management
+  const initialRevCache = getCached('rev:30d:all:all:all:all:all:verified:1:', null);
+
+  // State management (hydrated from persistent cache for 0ms open & zero blanking)
   const [period, setPeriod] = useState('30d');
   const [selectedProduct, setSelectedProduct] = useState('all');
   const [selectedProvider, setSelectedProvider] = useState('all');
   const [selectedPlatform, setSelectedPlatform] = useState('all');
-  const [overview, setOverview] = useState(null);
-  const [productsData, setProductsData] = useState([]);
-  const [providersData, setProvidersData] = useState([]);
-  const [platformsData, setPlatformsData] = useState([]);
-  const [trendData, setTrendData] = useState([]);
+  const [overview, setOverview] = useState(initialRevCache?.overview || null);
+  const [productsData, setProductsData] = useState(initialRevCache?.productsData || []);
+  const [providersData, setProvidersData] = useState(initialRevCache?.providersData || []);
+  const [platformsData, setPlatformsData] = useState(initialRevCache?.platformsData || []);
+  const [trendData, setTrendData] = useState(initialRevCache?.trendData || []);
   const [chartType, setChartType] = useState('area'); // 'area' | 'bar'
   const [hoveredPoint, setHoveredPoint] = useState(null);
   
-  const [transactions, setTransactions] = useState([]);
-  const [totalTxCount, setTotalTxCount] = useState(0);
+  const [transactions, setTransactions] = useState(initialRevCache?.transactions || []);
+  const [totalTxCount, setTotalTxCount] = useState(initialRevCache?.totalTxCount || 0);
   const [txPage, setTxPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTxStatus, setSelectedTxStatus] = useState('all');
   const [selectedSubFilter, setSelectedSubFilter] = useState('all'); // 'all' | 'active' | 'matched' | 'unmatched'
   const [selectedTxType, setSelectedTxType] = useState('verified'); // 'verified' (excludes test transactions) | 'all' | 'test'
   const [subSearchTarget, setSubSearchTarget] = useState('');
-  const [syncHealth, setSyncHealth] = useState([]);
-  const [reconData, setReconData] = useState([]);
+  const [syncHealth, setSyncHealth] = useState(initialRevCache?.syncHealth || []);
+  const [reconData, setReconData] = useState(initialRevCache?.reconData || []);
   
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialRevCache);
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState(null);
   const [selectedTx, setSelectedTx] = useState(null);
   const [activeSubTab, setActiveSubTab] = useState(defaultSubTab); // 'overview' | 'subscriptions' | 'transactions' | 'health' | 'reconciliation'
-  const [lastRefreshedAt, setLastRefreshedAt] = useState(new Date());
+  const [lastRefreshedAt, setLastRefreshedAt] = useState(() => initialRevCache?.ts ? new Date(initialRevCache.ts) : new Date());
 
-  // Fetch all analytics and data
-  const fetchRevenueData = async (isBackground = false) => {
-    if (!isBackground) setLoading(true);
+  const getRevCacheKey = () =>
+    `rev:${period}:${selectedProduct}:${selectedProvider}:${selectedPlatform}:${selectedTxStatus}:${selectedSubFilter}:${selectedTxType}:${txPage}:${searchQuery}`;
+
+  // Fetch all analytics and data (keeps previous data visible while updating)
+  const fetchRevenueData = useCallback(async (isBackground = false) => {
+    const cacheKey = getRevCacheKey();
+    if (!isBackground && !hasCached(cacheKey) && !overview) setLoading(true);
     try {
       const [
         overviewRes,
@@ -74,55 +81,91 @@ export const RevenuePlans = ({ defaultSubTab = 'overview' }) => {
         authFetch(`/api/admin/revenue/reconciliation`)
       ]);
 
-      if (overviewRes.ok) setOverview(await overviewRes.json());
+      const nextSnapshot = { ts: Date.now() };
+
+      if (overviewRes.ok) {
+        const d = await overviewRes.json();
+        setOverview(d);
+        nextSnapshot.overview = d;
+      }
       if (productsRes.ok) {
         const p = await productsRes.json();
-        setProductsData(p.products || []);
+        const list = p.products || [];
+        setProductsData(list);
+        nextSnapshot.productsData = list;
       }
       if (providersRes.ok) {
         const pr = await providersRes.json();
-        setProvidersData(pr.providers || []);
+        const list = pr.providers || [];
+        setProvidersData(list);
+        nextSnapshot.providersData = list;
       }
       if (platformsRes.ok) {
         const pl = await platformsRes.json();
-        setPlatformsData(pl.platforms || []);
+        const list = pl.platforms || [];
+        setPlatformsData(list);
+        nextSnapshot.platformsData = list;
       }
       if (trendRes.ok) {
         const tr = await trendRes.json();
-        setTrendData(tr.data || []);
+        const list = tr.data || [];
+        setTrendData(list);
+        nextSnapshot.trendData = list;
       }
       if (txRes.ok) {
         const t = await txRes.json();
-        setTransactions(t.transactions || []);
+        const list = t.transactions || [];
+        setTransactions(list);
         setTotalTxCount(t.total_count || 0);
+        nextSnapshot.transactions = list;
+        nextSnapshot.totalTxCount = t.total_count || 0;
       }
       if (healthRes.ok) {
         const h = await healthRes.json();
-        setSyncHealth(h.providers || []);
+        const list = h.providers || [];
+        setSyncHealth(list);
+        nextSnapshot.syncHealth = list;
       }
       if (reconRes.ok) {
         const r = await reconRes.json();
-        setReconData(r.items || []);
+        const list = r.items || [];
+        setReconData(list);
+        nextSnapshot.reconData = list;
       }
+      setCached(cacheKey, nextSnapshot);
       setLastRefreshedAt(new Date());
     } catch (err) {
       console.error('Error fetching revenue data:', err);
     } finally {
-      if (!isBackground) setLoading(false);
+      setLoading(false);
     }
-  };
+  }, [authFetch, period, selectedProduct, selectedProvider, selectedPlatform, selectedTxStatus, selectedSubFilter, selectedTxType, txPage, searchQuery]);
 
+  // Cache-first on open / filter switch: zero auto-load if cached
   useEffect(() => {
-    fetchRevenueData();
-  }, [period, selectedProduct, selectedProvider, selectedPlatform, selectedTxStatus, selectedSubFilter, selectedTxType, txPage]);
+    const cacheKey = getRevCacheKey();
+    const cached = getCached(cacheKey, null);
+    if (cached) {
+      if (cached.overview) setOverview(cached.overview);
+      if (cached.productsData) setProductsData(cached.productsData);
+      if (cached.providersData) setProvidersData(cached.providersData);
+      if (cached.platformsData) setPlatformsData(cached.platformsData);
+      if (cached.trendData) setTrendData(cached.trendData);
+      if (cached.transactions) setTransactions(cached.transactions);
+      if (cached.totalTxCount !== undefined) setTotalTxCount(cached.totalTxCount);
+      if (cached.syncHealth) setSyncHealth(cached.syncHealth);
+      if (cached.reconData) setReconData(cached.reconData);
+      if (cached.ts) setLastRefreshedAt(new Date(cached.ts));
+      setLoading(false);
+    } else {
+      fetchRevenueData(false);
+    }
+  }, [period, selectedProduct, selectedProvider, selectedPlatform, selectedTxStatus, selectedSubFilter, selectedTxType, txPage, fetchRevenueData]);
 
-  // Periodic Auto-refresh every 30 seconds for live updates
-  useEffect(() => {
-    const interval = setInterval(() => {
-      fetchRevenueData(true);
-    }, 30000);
-    return () => clearInterval(interval);
-  }, [period, selectedProduct, selectedProvider, selectedPlatform, selectedTxStatus, selectedSubFilter, selectedTxType, txPage, searchQuery]);
+  // Only 2 refresh triggers: (1) Manual Refresh button, (2) Silent 30-min auto-refresh
+  useDashboardRefresh(() => {
+    fetchRevenueData(true);
+  });
 
   const handleJumpToSubscription = (subMatch) => {
     if (!subMatch) return;

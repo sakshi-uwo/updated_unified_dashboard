@@ -1,30 +1,38 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { TableScroller } from './TableScroller';
+import { getCached, setCached, hasCached, useDashboardRefresh } from '../utils/dashboardCache';
 
 export const OverlapAnalytics = () => {
   const { authFetch } = useAuth();
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState(() => getCached('overlap:data', null));
+  const [loading, setLoading] = useState(() => !hasCached('overlap:data'));
 
-  const fetchOverlapData = async () => {
-    setLoading(true);
+  const fetchOverlapData = useCallback(async (isBackground = false) => {
+    if (!isBackground && !hasCached('overlap:data')) setLoading(true);
     try {
       const res = await authFetch('/api/admin/analytics/overlap');
       if (res.ok) {
         const result = await res.json();
         setData(result);
+        setCached('overlap:data', result);
       }
     } catch (err) {
       console.error('Failed to fetch overlap analytics:', err);
     } finally {
       setLoading(false);
     }
-  };
+  }, [authFetch]);
 
   useEffect(() => {
-    fetchOverlapData();
-  }, []);
+    if (!hasCached('overlap:data')) {
+      fetchOverlapData(false);
+    } else {
+      setLoading(false);
+    }
+  }, [fetchOverlapData]);
+
+  useDashboardRefresh(() => fetchOverlapData(true));
 
   if (loading && !data) {
     return <div style={{ color: 'var(--text-muted)', padding: '20px' }}>Loading application overlap analytics...</div>;

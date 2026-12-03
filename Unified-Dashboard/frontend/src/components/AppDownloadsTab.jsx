@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { TableScroller } from './TableScroller';
+import { getCached, setCached, clearCached, useDashboardRefresh } from '../utils/dashboardCache';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -70,13 +71,13 @@ const DEFAULT_GEO_DATA = {
   ]
 };
 
-// Session-level persistent cache across sidebar navigation and app filters
-const APP_DOWNLOADS_CACHE = {};
-const CACHE_FRESHNESS_MS = 2 * 60 * 1000; // 2 minutes
+// Persistent cache across sidebar navigation, browser reloads, and single-app filters
+const getAppCache = (appKey) => getCached(`app_downloads:${appKey}`, null);
+const setAppCache = (appKey, val) => setCached(`app_downloads:${appKey}`, val);
 
 export const AppDownloadsTab = () => {
   const { authFetch } = useAuth();
-  const initialCache = APP_DOWNLOADS_CACHE['ailegal'] || null;
+  const initialCache = getAppCache('ailegal');
   const [analytics, setAnalytics] = useState(initialCache?.analytics || null);
   const [timeseriesData, setTimeseriesData] = useState(initialCache?.timeseriesData || {
     user_loss: { android: [], ios: [] },
@@ -94,7 +95,7 @@ export const AppDownloadsTab = () => {
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState(null);
   const [isSwitchingApp, setIsSwitchingApp] = useState(false);
-  const [lastSynced, setLastSynced] = useState(initialCache?.lastSynced || null);
+  const [lastSynced, setLastSynced] = useState(initialCache?.lastSynced ? new Date(initialCache.lastSynced) : null);
   const [geoData, setGeoData] = useState(initialCache?.geoData || DEFAULT_GEO_DATA);
   const [activeGeoView, setActiveGeoView] = useState('india'); // 'india' | 'countries'
   const [geoSearchQuery, setGeoSearchQuery] = useState('');
@@ -110,16 +111,17 @@ export const AppDownloadsTab = () => {
     if (targetApp === selectedApp) return;
     setSelectedApp(targetApp);
 
-    // If target app is in cache, apply immediately for 0ms transition!
-    const cached = APP_DOWNLOADS_CACHE[targetApp];
+    // If target app is already cached, apply immediately for 0ms transition with zero network calls!
+    const cached = getAppCache(targetApp);
     if (cached) {
       if (cached.analytics) setAnalytics(cached.analytics);
       if (cached.timeseriesData) setTimeseriesData(cached.timeseriesData);
       if (cached.geoData) setGeoData(cached.geoData);
+      if (cached.lastSynced) setLastSynced(new Date(cached.lastSynced));
       setIsSwitchingApp(false);
     } else {
-      // If we have an existing cache, derive provisional app data immediately for 0ms visual transition!
-      const anyCache = APP_DOWNLOADS_CACHE['all'] || APP_DOWNLOADS_CACHE['ailegal'];
+      // Keep previous data visible while fetching ONLY the single selected app snapshot
+      const anyCache = getAppCache('all') || getAppCache('ailegal');
       if (anyCache && anyCache.analytics) {
         if (targetApp === 'all') {
           setAnalytics(anyCache.analytics);
@@ -136,18 +138,19 @@ export const AppDownloadsTab = () => {
           }
         }
       }
-      // Transition indicator while fetching fresh app data
       setIsSwitchingApp(true);
     }
   };
 
   const fetchAnalytics = async (targetApp = selectedApp, silent = false) => {
     const reqId = ++fetchReqIdRef.current;
-    const cached = APP_DOWNLOADS_CACHE[targetApp];
-    const isFresh = cached && (Date.now() - cached.timestamp < CACHE_FRESHNESS_MS);
+    const cached = getAppCache(targetApp);
 
-    if (!isFresh && !silent) {
-      if (!cached) setLoading(true);
+    // Never blank previous data when refreshing
+    if (!silent && !cached && !analytics) {
+      setLoading(true);
+    }
+    if (!silent && !cached) {
       setIsSwitchingApp(true);
     }
 
@@ -217,14 +220,14 @@ export const AppDownloadsTab = () => {
       const syncTime = new Date();
       setLastSynced(syncTime);
 
-      // Cache the result for instant subsequent tab and filter switches
-      APP_DOWNLOADS_CACHE[targetApp] = {
+      // Cache the result persistently for instant subsequent tab and filter switches
+      setAppCache(targetApp, {
         analytics: nextAnalytics,
         timeseriesData: nextTimeseries,
         geoData: nextGeo,
-        lastSynced: syncTime,
+        lastSynced: syncTime.toISOString(),
         timestamp: Date.now()
-      };
+      });
     } catch (err) {
       console.error('Failed to fetch analytics:', err);
     } finally {
@@ -239,10 +242,7 @@ export const AppDownloadsTab = () => {
     if (syncing) return;
     setSyncing(true);
     setSyncNotice(null);
-    delete APP_DOWNLOADS_CACHE['all'];
-    delete APP_DOWNLOADS_CACHE['ailegal'];
-    delete APP_DOWNLOADS_CACHE['aisa'];
-    delete APP_DOWNLOADS_CACHE['uwoconnect'];
+    clearCached('app_downloads:');
     try {
       const res = await authFetch('/api/admin/unified-analytics/sync?provider=all', { method: 'POST' });
       if (res && res.ok) {
@@ -257,20 +257,25 @@ export const AppDownloadsTab = () => {
     }
   };
 
-  // Load directly from database (or instant cache) on mount / app switch — no auto-refresh polling
+  // Cache-first on open / single-app switch: zero auto-loading if cached; only fetches uncached single app snapshot
   useEffect(() => {
-    const cached = APP_DOWNLOADS_CACHE[selectedApp];
+    const cached = getAppCache(selectedApp);
     if (cached) {
       setAnalytics(cached.analytics);
       if (cached.timeseriesData) setTimeseriesData(cached.timeseriesData);
       if (cached.geoData) setGeoData(cached.geoData);
+      if (cached.lastSynced) setLastSynced(new Date(cached.lastSynced));
       setLoading(false);
       setIsSwitchingApp(false);
-      fetchAnalytics(selectedApp, true);
     } else {
       fetchAnalytics(selectedApp, false);
     }
   }, [selectedApp]);
+
+  // Only 2 refresh triggers: (1) Manual Refresh button, (2) Silent 30-min auto-refresh
+  useDashboardRefresh(() => {
+    fetchAnalytics(selectedApp, true);
+  });
 
   // Safely extract the combined stats from our backend
   const combined = analytics?.combined || {};
