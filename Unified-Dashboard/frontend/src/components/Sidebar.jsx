@@ -9,7 +9,6 @@ export const Sidebar = ({ currentTab, setTab, mobileOpen, onClose }) => {
     { id: 'overview', label: 'Overview', icon: '📊' },
     { id: 'marketing', label: 'Marketing & Referrals', icon: '📢' },
     { id: 'applications', label: 'Application Keys', icon: '🔑' },
-    { id: 'chat_tracking', label: 'Chat Tracking', icon: '💬' },
     { id: 'app_downloads', label: 'App Downloads', icon: '📥' },
     { id: 'users', label: 'User Directory', icon: '👥' },
     { id: 'revenue', label: 'Revenue & Plans', icon: '💳' },

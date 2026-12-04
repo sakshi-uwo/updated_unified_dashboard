@@ -383,6 +383,7 @@ async function ensureTelemetryEventIndexes(db) {
   await Promise.all([
     col.createIndex({ app_code: 1, event_name: 1, created_at: -1 }, { background: true }).catch(() => {}),
     col.createIndex({ app_code: 1, event_name: 1, user_id: 1 }, { background: true }).catch(() => {}),
+    col.createIndex({ app_code: 1, event_name: 1, platform: 1, ist_date: 1, user_id: 1 }, { background: true }).catch(() => {}),
     col.createIndex({ app_code: 1, event_name: 1, session_id: 1 }, { background: true }).catch(() => {})
   ]);
 }
@@ -394,13 +395,13 @@ router.get('/event', (req, res) => {
     status: 'operational',
     endpoint: '/api/telemetry/event',
     method: 'POST',
-    supported_events: ['first_feature_use', 'paid_page_visit', 'conversation_started'],
+    supported_events: ['first_feature_use', 'paid_page_visit', 'conversation_started', 'user_signed_in'],
     summary_endpoint: '/api/telemetry/event/summary'
   });
 });
 
 // POST /api/telemetry/event
-// Ingests lightweight non-blocking product events: first_feature_use, paid_page_visit, conversation_started
+// Ingests lightweight non-blocking product events: first_feature_use, paid_page_visit, conversation_started, user_signed_in
 router.post('/event', async (req, res) => {
   try {
     const db = await getUnifiedDb();
@@ -413,7 +414,7 @@ router.post('/event', async (req, res) => {
     }
 
     const appCode = normalizeTelemetryAppCode(body.app_code || body.appCode || body.site);
-    const userId = String(body.user_id || body.userId || 'guest').trim() || 'guest';
+    const userId = String(body.user_id || body.userId || body.metadata?.user_id || body.email || 'guest').trim() || 'guest';
     const platform = normalizeTelemetryPlatform(body.platform);
     const sessionId = String(body.session_id || body.sessionId || '').trim();
     const metadata = (body.metadata && typeof body.metadata === 'object' && !Array.isArray(body.metadata))
@@ -430,7 +431,33 @@ router.post('/event', async (req, res) => {
     const istDate = getIstDateString(eventDate);
 
     // Server-side deduplication guards
-    const isAnonymousUser = !userId || userId === 'guest' || userId === 'anonymous' || userId.startsWith('guest_');
+    const lowerUser = userId.toLowerCase();
+    const isAnonymousUser = !userId || lowerUser === 'guest' || lowerUser === 'anonymous' || lowerUser.startsWith('guest_');
+    if (eventName === 'user_signed_in') {
+      if (isAnonymousUser) {
+        return res.status(200).json({
+          success: true,
+          skipped: true,
+          reason: 'non-guest user_id required for user_signed_in'
+        });
+      }
+      const existingSignIn = await db.collection('telemetry_events').findOne(
+        { app_code: appCode, event_name: 'user_signed_in', platform, user_id: userId, ist_date: istDate },
+        { projection: { _id: 1 } }
+      );
+      if (existingSignIn) {
+        return res.status(200).json({
+          success: true,
+          deduplicated: true,
+          id: String(existingSignIn._id),
+          app_code: appCode,
+          event_name: eventName,
+          platform,
+          ist_date: istDate
+        });
+      }
+    }
+
     if (eventName === 'first_feature_use' && !isAnonymousUser) {
       const existing = await db.collection('telemetry_events').findOne(
         { app_code: appCode, event_name: 'first_feature_use', user_id: userId },

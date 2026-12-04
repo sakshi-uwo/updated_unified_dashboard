@@ -13,7 +13,6 @@ const UserDirectory = lazy(() => import('./components/UserDirectory').then(m => 
 const RevenuePlans = lazy(() => import('./components/RevenuePlans').then(m => ({ default: m.RevenuePlans })));
 const CentralLogs = lazy(() => import('./components/CentralLogs').then(m => ({ default: m.CentralLogs })));
 const ApiSandbox = lazy(() => import('./components/ApiSandbox').then(m => ({ default: m.ApiSandbox })));
-const ChatTrackingTab = lazy(() => import('./components/ChatTrackingTab').then(m => ({ default: m.ChatTrackingTab })));
 const AppDownloadsTab = lazy(() => import('./components/AppDownloadsTab').then(m => ({ default: m.AppDownloadsTab })));
 const UnifiedAnalytics = lazy(() => import('./components/UnifiedAnalytics').then(m => ({ default: m.UnifiedAnalytics })));
 const AuthTokenTester = lazy(() => import('./components/AuthTokenTester').then(m => ({ default: m.AuthTokenTester })));
@@ -41,7 +40,6 @@ export function App() {
     overlap: { title: 'Cross-App Analytics', subtitle: 'Analyze joint user downloads and engagement overlap between apps' },
     auth_tester: { title: 'Unified Auth Service Tester', subtitle: 'Test Central Registration, Login, Token Refresh Rotation & Token Validation' },
     applications: { title: 'Application API Keys', subtitle: 'Manage API credentials for connected standalone applications' },
-    chat_tracking: { title: 'AI Chat & User Session Analytics', subtitle: 'Real-time AI prompt tracking, token consumption & user interaction history across Web & Mobile App' },
     app_downloads: { title: 'App Downloads & Installs', subtitle: 'Platform distribution across Android, iOS, Windows and Web PWA' },
     users: { title: 'Central User Directory', subtitle: 'View registered user identities across applications' },
     revenue: { title: 'Revenue & Subscriptions', subtitle: 'Payment transactions (₹ INR) and application subscriptions' },
@@ -102,7 +100,6 @@ export function App() {
             {currentActiveTab === 'overlap' && <OverlapAnalytics />}
             {currentActiveTab === 'auth_tester' && <AuthTokenTester />}
             {currentActiveTab === 'applications' && <ApplicationKeys />}
-            {currentActiveTab === 'chat_tracking' && <ChatTrackingTab />}
             {currentActiveTab === 'app_downloads' && <AppDownloadsTab />}
             {currentActiveTab === 'users' && <UserDirectory />}
             {currentActiveTab === 'revenue' && <RevenuePlans />}

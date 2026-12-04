@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { getCached, setCached, hasCached, useDashboardRefresh } from '../utils/dashboardCache';
+import { getCached, getCachedTimestamp, setCached, hasCached, useDashboardRefresh, AUTO_REFRESH_INTERVAL_MS } from '../utils/dashboardCache';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -38,8 +38,16 @@ const createEmptyTenant = (app_code, name, icon) => ({
   ios: { today: 0, overall: 0, connected: false },
   website_views: { today: 0, overall: 0, connected: false },
   first_feature_use: { today: 0, overall: 0, connected: false },
-  paid_page_visit: { today: 0, overall: 0, connected: false },
-  conversations: { today: 0, overall: 0, connected: false }
+  paid_page_visit: { today: 0, overall: 0, unique_users_today: 0, unique_users_overall: 0, connected: false },
+  conversations: { today: 0, overall: 0, connected: false },
+  signed_in_users: {
+    today: 0,
+    overall: 0,
+    connected: false,
+    android: { today: 0, overall: 0, connected: false },
+    ios: { today: 0, overall: 0, connected: false },
+    web: { today: 0, overall: 0, connected: false }
+  }
 });
 
 const DEFAULT_TENANT_METRICS = {
@@ -137,9 +145,19 @@ export const Overview = () => {
     }
   }, [authFetch]);
 
-  // Cache-first on open: never auto-loads if previous snapshot is already cached
+  // Cache-first on open: reuse valid snapshot, but auto-refresh if missing, expired (>30m), or pre-fix schema without breakdowns
   useEffect(() => {
-    if (!hasCached('overview:stats') || !hasCached('overview:tenants')) {
+    const now = Date.now();
+    const cachedTenants = getCached('overview:tenants', null);
+    const statsTs = getCachedTimestamp('overview:stats') || 0;
+    const tenantsTs = getCachedTimestamp('overview:tenants') || 0;
+    const hasBreakdownSchema =
+      Array.isArray(cachedTenants?.ailegal?.first_feature_use?.features) &&
+      typeof cachedTenants?.ailegal?.paid_page_visit?.unique_users_overall === 'number' &&
+      cachedTenants?.ailegal?.signed_in_users?.strict_source === 'user_signed_in';
+    const isExpired = (now - statsTs >= AUTO_REFRESH_INTERVAL_MS) || (now - tenantsTs >= AUTO_REFRESH_INTERVAL_MS);
+
+    if (!hasCached('overview:stats') || !hasCached('overview:tenants') || !hasBreakdownSchema || isExpired) {
       fetchStats(false);
     } else {
       setLoading(false);
@@ -228,35 +246,79 @@ export const Overview = () => {
 
   const renderBreakdownPills = (items = [], accentColor = '#fbbf24', borderColor = 'rgba(251, 191, 36, 0.25)', bgColor = 'rgba(251, 191, 36, 0.1)') => {
     if (!Array.isArray(items) || items.length === 0) return null;
+    const hasPeopleBreakdown = items.some((item) => typeof item.unique_users_overall === 'number' && item.unique_users_overall > 0);
+
     return (
-      <div style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px solid rgba(255, 255, 255, 0.06)', display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
-        {items.slice(0, 4).map((item) => (
-          <span
-            key={item.name}
-            title={`${item.name}: ${item.today} today, ${item.overall} overall`}
-            style={{
-              fontSize: '10.5px',
-              fontWeight: '600',
-              color: accentColor,
-              background: bgColor,
-              border: `1px solid ${borderColor}`,
-              borderRadius: '6px',
-              padding: '2px 7px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '4px',
-              maxWidth: '100%',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap'
-            }}
-          >
-            <span>{item.label || item.name}</span>
-            <strong style={{ color: '#f8fafc' }}>
-              {item.today > 0 ? `${item.today}d / ${item.overall}` : item.overall}
-            </strong>
-          </span>
-        ))}
+      <div style={{
+        marginTop: '10px',
+        paddingTop: '8px',
+        borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+        display: 'flex',
+        flexDirection: hasPeopleBreakdown ? 'column' : 'row',
+        flexWrap: hasPeopleBreakdown ? 'nowrap' : 'wrap',
+        gap: '6px'
+      }}>
+        {items.slice(0, 4).map((item) => {
+          const hasUsers = typeof item.unique_users_overall === 'number' && item.unique_users_overall > 0;
+          const visitsSummary = item.today > 0
+            ? `Today: ${item.today} · All-Time: ${item.overall}`
+            : `All-Time: ${item.overall}`;
+
+          if (hasUsers) {
+            return (
+              <div
+                key={item.name}
+                title={`${item.name}: ${item.unique_users_today || 0} people today (${item.unique_users_overall} all-time) · ${item.today} visits today (${item.overall} all-time)`}
+                style={{
+                  fontSize: '11px',
+                  fontWeight: '600',
+                  color: accentColor,
+                  background: bgColor,
+                  border: `1px solid ${borderColor}`,
+                  borderRadius: '8px',
+                  padding: '6px 9px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '2px',
+                  width: '100%',
+                  boxSizing: 'border-box'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
+                  <span style={{ overflowWrap: 'anywhere' }}>{item.label || item.name}</span>
+                  <strong style={{ color: '#f8fafc', whiteSpace: 'nowrap' }}>{visitsSummary}</strong>
+                </div>
+                <div style={{ fontSize: '10px', color: '#cbd5e1', fontWeight: '500' }}>
+                  People: <strong style={{ color: '#f8fafc' }}>{item.unique_users_today || 0}</strong> today · <strong style={{ color: '#f8fafc' }}>{item.unique_users_overall}</strong> all-time
+                </div>
+              </div>
+            );
+          }
+
+          return (
+            <span
+              key={item.name}
+              title={`${item.name}: ${item.today} today, ${item.overall} all-time`}
+              style={{
+                fontSize: '10.5px',
+                fontWeight: '600',
+                color: accentColor,
+                background: bgColor,
+                border: `1px solid ${borderColor}`,
+                borderRadius: '6px',
+                padding: '3px 8px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '5px',
+                maxWidth: '100%'
+              }}
+            >
+              <span style={{ overflowWrap: 'anywhere' }}>{item.label || item.name}</span>
+              <strong style={{ color: '#f8fafc', whiteSpace: 'nowrap' }}>{visitsSummary}</strong>
+            </span>
+          );
+        })}
         {items.length > 4 && (
           <span style={{ fontSize: '10px', color: '#94a3b8', padding: '2px 4px' }}>
             +{items.length - 4} more
@@ -464,7 +526,7 @@ export const Overview = () => {
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
                 <span style={{ fontSize: '12px', color: currentTenantMetrics.android?.connected ? '#94a3b8' : '#64748b' }}>
-                  Overall Registered:{' '}
+                  Overall Installs:{' '}
                   <strong style={{ color: currentTenantMetrics.android?.connected ? '#f1f5f9' : '#94a3b8' }}>
                     {Number(currentTenantMetrics.android?.overall || 0).toLocaleString()}
                   </strong>
@@ -473,6 +535,18 @@ export const Overview = () => {
                   <span style={{ fontSize: '10px', color: '#f87171', background: 'rgba(248, 113, 113, 0.1)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(248, 113, 113, 0.25)' }}>
                     Not Connected
                   </span>
+                )}
+              </div>
+              <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid rgba(255, 255, 255, 0.06)', fontSize: '11.5px', color: '#94a3b8' }}>
+                {currentTenantMetrics.signed_in_users?.android?.connected ? (
+                  <>
+                    Signed-in users:{' '}
+                    <strong style={{ color: '#6ee7b7' }}>{Number(currentTenantMetrics.signed_in_users.android.today || 0).toLocaleString()}</strong> today
+                    {' · '}
+                    <strong style={{ color: '#f1f5f9' }}>{Number(currentTenantMetrics.signed_in_users.android.overall || 0).toLocaleString()}</strong> all-time
+                  </>
+                ) : (
+                  <span style={{ color: '#64748b' }}>Signed-in users: <strong style={{ color: '#f87171' }}>Not Connected</strong></span>
                 )}
               </div>
             </div>
@@ -494,7 +568,7 @@ export const Overview = () => {
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
                 <span style={{ fontSize: '12px', color: currentTenantMetrics.ios?.connected ? '#94a3b8' : '#64748b' }}>
-                  Overall Registered:{' '}
+                  Overall Installs:{' '}
                   <strong style={{ color: currentTenantMetrics.ios?.connected ? '#f1f5f9' : '#94a3b8' }}>
                     {Number(currentTenantMetrics.ios?.overall || 0).toLocaleString()}
                   </strong>
@@ -503,6 +577,18 @@ export const Overview = () => {
                   <span style={{ fontSize: '10px', color: '#f87171', background: 'rgba(248, 113, 113, 0.1)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(248, 113, 113, 0.25)' }}>
                     Not Connected
                   </span>
+                )}
+              </div>
+              <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid rgba(255, 255, 255, 0.06)', fontSize: '11.5px', color: '#94a3b8' }}>
+                {currentTenantMetrics.signed_in_users?.ios?.connected ? (
+                  <>
+                    Signed-in users:{' '}
+                    <strong style={{ color: '#7dd3fc' }}>{Number(currentTenantMetrics.signed_in_users.ios.today || 0).toLocaleString()}</strong> today
+                    {' · '}
+                    <strong style={{ color: '#f1f5f9' }}>{Number(currentTenantMetrics.signed_in_users.ios.overall || 0).toLocaleString()}</strong> all-time
+                  </>
+                ) : (
+                  <span style={{ color: '#64748b' }}>Signed-in users: <strong style={{ color: '#f87171' }}>Not Connected</strong></span>
                 )}
               </div>
             </div>
@@ -524,7 +610,7 @@ export const Overview = () => {
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
                 <span style={{ fontSize: '12px', color: currentTenantMetrics.website_views?.connected ? '#94a3b8' : '#64748b' }}>
-                  Overall Registered:{' '}
+                  Overall Views:{' '}
                   <strong style={{ color: currentTenantMetrics.website_views?.connected ? '#f1f5f9' : '#94a3b8' }}>
                     {Number(currentTenantMetrics.website_views?.overall || 0).toLocaleString()}
                   </strong>
@@ -533,6 +619,18 @@ export const Overview = () => {
                   <span style={{ fontSize: '10px', color: '#f87171', background: 'rgba(248, 113, 113, 0.1)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(248, 113, 113, 0.25)' }}>
                     Not Connected
                   </span>
+                )}
+              </div>
+              <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid rgba(255, 255, 255, 0.06)', fontSize: '11.5px', color: '#94a3b8' }}>
+                {currentTenantMetrics.signed_in_users?.web?.connected ? (
+                  <>
+                    Signed-in users:{' '}
+                    <strong style={{ color: '#a5b4fc' }}>{Number(currentTenantMetrics.signed_in_users.web.today || 0).toLocaleString()}</strong> today
+                    {' · '}
+                    <strong style={{ color: '#f1f5f9' }}>{Number(currentTenantMetrics.signed_in_users.web.overall || 0).toLocaleString()}</strong> all-time
+                  </>
+                ) : (
+                  <span style={{ color: '#64748b' }}>Signed-in users: <strong style={{ color: '#f87171' }}>Not Connected</strong></span>
                 )}
               </div>
             </div>
@@ -580,13 +678,33 @@ export const Overview = () => {
                 <span style={{ fontSize: '13px', fontWeight: '700', color: '#94a3b8' }}>Paid Page Visits</span>
                 <span style={{ fontSize: '20px' }}>💳</span>
               </div>
-              <div style={{ fontSize: '26px', fontWeight: '800', color: (currentTenantMetrics.paid_page_visit?.today || 0) > 0 ? '#f472b6' : '#94a3b8', letterSpacing: '-0.02em' }}>
-                {Number(currentTenantMetrics.paid_page_visit?.today || 0).toLocaleString()}
-                <span style={{ fontSize: '13px', fontWeight: '600', color: '#64748b', marginLeft: '6px' }}>today</span>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', alignItems: 'end' }}>
+                <div>
+                  <div style={{ fontSize: '26px', fontWeight: '800', color: (currentTenantMetrics.paid_page_visit?.unique_users_today || 0) > 0 ? '#f472b6' : '#94a3b8', letterSpacing: '-0.02em', lineHeight: 1.1 }}>
+                    {Number(currentTenantMetrics.paid_page_visit?.unique_users_today || 0).toLocaleString()}
+                    <span style={{ fontSize: '12px', fontWeight: '600', color: '#64748b', marginLeft: '5px' }}>
+                      {(currentTenantMetrics.paid_page_visit?.unique_users_today || 0) === 1 ? 'person today' : 'people today'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#94a3b8', marginTop: '4px' }}>
+                    All-time people: <strong style={{ color: '#f1f5f9' }}>{Number(currentTenantMetrics.paid_page_visit?.unique_users_overall || 0).toLocaleString()}</strong>
+                  </div>
+                </div>
+                <div style={{ borderLeft: '1px solid rgba(255, 255, 255, 0.08)', paddingLeft: '10px' }}>
+                  <div style={{ fontSize: '22px', fontWeight: '800', color: (currentTenantMetrics.paid_page_visit?.today || 0) > 0 ? '#f9a8d4' : '#94a3b8', letterSpacing: '-0.02em', lineHeight: 1.1 }}>
+                    {Number(currentTenantMetrics.paid_page_visit?.today || 0).toLocaleString()}
+                    <span style={{ fontSize: '12px', fontWeight: '600', color: '#64748b', marginLeft: '5px' }}>
+                      {(currentTenantMetrics.paid_page_visit?.today || 0) === 1 ? 'visit today' : 'visits today'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#94a3b8', marginTop: '4px' }}>
+                    All-time visits: <strong style={{ color: '#f1f5f9' }}>{Number(currentTenantMetrics.paid_page_visit?.overall || 0).toLocaleString()}</strong>
+                  </div>
+                </div>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
-                <span style={{ fontSize: '12px', color: '#94a3b8' }}>
-                  Overall: <strong style={{ color: '#f1f5f9' }}>{Number(currentTenantMetrics.paid_page_visit?.overall || 0).toLocaleString()}</strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' }}>
+                <span style={{ fontSize: '11px', color: '#64748b' }}>
+                  Unique people vs. total page opens
                 </span>
                 {(currentTenantMetrics.paid_page_visit?.connected || (currentTenantMetrics.paid_page_visit?.overall || 0) > 0) ? (
                   <span style={{ fontSize: '10px', color: '#34d399', background: 'rgba(52, 211, 153, 0.12)', padding: '2px 6px', borderRadius: '6px', border: '1px solid rgba(52, 211, 153, 0.3)' }}>
@@ -631,6 +749,78 @@ export const Overview = () => {
                 )}
               </div>
               {renderBreakdownPills(currentTenantMetrics.conversations?.types, '#c4b5fd', 'rgba(139, 92, 246, 0.3)', 'rgba(139, 92, 246, 0.12)')}
+            </div>
+          </div>
+
+          {/* Dedicated Signed-In Users Summary (Android, iOS & Web) */}
+          <div style={{
+            marginTop: '14px',
+            background: (currentTenantMetrics.signed_in_users?.overall || 0) > 0 ? 'rgba(15, 23, 42, 0.65)' : 'rgba(15, 23, 42, 0.4)',
+            border: (currentTenantMetrics.signed_in_users?.overall || 0) > 0 ? '1px solid rgba(45, 212, 191, 0.25)' : '1px solid rgba(255, 255, 255, 0.08)',
+            borderRadius: '16px',
+            padding: '16px'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '18px' }}>🔐</span>
+                <span style={{ fontSize: '13px', fontWeight: '700', color: '#e2e8f0' }}>Signed-In Users (App & Web)</span>
+                <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+                  · <strong style={{ color: '#2dd4bf' }}>{Number(currentTenantMetrics.signed_in_users?.today || 0).toLocaleString()}</strong> today
+                  {' · '}
+                  <strong style={{ color: '#f1f5f9' }}>{Number(currentTenantMetrics.signed_in_users?.overall || 0).toLocaleString()}</strong> all-time unique users
+                </span>
+              </div>
+              {(currentTenantMetrics.signed_in_users?.connected || (currentTenantMetrics.signed_in_users?.overall || 0) > 0) ? (
+                <span style={{ fontSize: '10px', color: '#34d399', background: 'rgba(52, 211, 153, 0.12)', padding: '2px 7px', borderRadius: '6px', border: '1px solid rgba(52, 211, 153, 0.3)' }}>
+                  Live Telemetry
+                </span>
+              ) : (
+                <span style={{ fontSize: '10px', color: '#f87171', background: 'rgba(248, 113, 113, 0.1)', padding: '2px 7px', borderRadius: '6px', border: '1px solid rgba(248, 113, 113, 0.25)' }}>
+                  Not Connected
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: '10px' }}>
+              {[
+                { key: 'android', label: 'Android Signed-In', icon: '🤖', accent: '#34d399', border: 'rgba(52, 211, 153, 0.2)' },
+                { key: 'ios', label: 'iOS Signed-In', icon: '🍏', accent: '#38bdf8', border: 'rgba(56, 189, 248, 0.2)' },
+                { key: 'web', label: 'Web Signed-In', icon: '🌐', accent: '#818cf8', border: 'rgba(129, 140, 248, 0.2)' }
+              ].map((plat) => {
+                const metric = currentTenantMetrics.signed_in_users?.[plat.key] || { today: 0, overall: 0, connected: false };
+                return (
+                  <div
+                    key={plat.key}
+                    style={{
+                      background: 'rgba(2, 6, 23, 0.45)',
+                      border: `1px solid ${metric.connected ? plat.border : 'rgba(255, 255, 255, 0.06)'}`,
+                      borderRadius: '12px',
+                      padding: '10px 12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '12px', fontWeight: '600', color: '#94a3b8' }}>{plat.icon} {plat.label}</span>
+                      <span style={{
+                        fontSize: '10px',
+                        color: metric.connected ? '#34d399' : '#64748b'
+                      }}>
+                        {metric.connected ? '● Active' : '○ No feed'}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '2px' }}>
+                      <span style={{ fontSize: '18px', fontWeight: '800', color: metric.today > 0 ? plat.accent : '#94a3b8' }}>
+                        {Number(metric.today || 0).toLocaleString()}
+                        <span style={{ fontSize: '11px', fontWeight: '600', color: '#64748b', marginLeft: '4px' }}>today</span>
+                      </span>
+                      <span style={{ fontSize: '11.5px', color: '#94a3b8' }}>
+                        All-time: <strong style={{ color: '#f1f5f9' }}>{Number(metric.overall || 0).toLocaleString()}</strong>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 

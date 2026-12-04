@@ -25,6 +25,8 @@ async function ensureTelemetryIndexes(db) {
     db.collection('web_pageviews').createIndex({ app_code: 1, timestamp: -1 }).catch(() => {}),
     db.collection('marketing_events').createIndex({ app_code: 1, event_type: 1, timestamp: -1 }).catch(() => {}),
     db.collection('chat_tracking').createIndex({ app_code: 1, created_at: -1 }).catch(() => {}),
+    db.collection('telemetry_events').createIndex({ app_code: 1, event_name: 1, created_at: -1 }).catch(() => {}),
+    db.collection('telemetry_events').createIndex({ event_name: 1, app_code: 1, created_at: -1 }).catch(() => {}),
     db.collection('play_install_metrics').createIndex({ app_code: 1, dimension_type: 1, metric_date: -1 }).catch(() => {}),
     db.collection('app_store_metrics').createIndex({ app_code: 1, metric_date: -1 }).catch(() => {}),
     db.collection('app_downloads').createIndex({ app_code: 1, platform: 1, created_at: -1 }).catch(() => {})
@@ -64,6 +66,8 @@ setInterval(() => {
       hybridTelemetry.invalidateMergedCache();
       liveDownloadsCache = null;
       cachedDownloadTargets = null;
+      tenantMetricsCache = null;
+      tenantMetricsCacheTime = 0;
       await triggerTelemetryWarmup(true);
       overviewCache.clear();
       timeseriesCache.clear();
@@ -2065,6 +2069,155 @@ const TENANT_DEFS = [
   { app_code: 'aieducation', name: 'AI Education', icon: '/images/ai-education-logo.png', isImage: true }
 ];
 
+function normalizeSignedPlatform(raw) {
+  const p = String(raw || 'web').toLowerCase().trim();
+  if (p.includes('ios') || p.includes('iphone') || p.includes('ipad')) return 'ios';
+  if (p.includes('android')) return 'android';
+  return 'web';
+}
+
+function buildSignedInStage(startOfTodayIst) {
+  return [
+    {
+      $match: {
+        event_name: 'user_signed_in',
+        user_id: {
+          $exists: true,
+          $type: 'string',
+          $nin: ['', 'guest', 'anonymous', 'Guest', 'Anonymous'],
+          $not: /^guest_/i
+        }
+      }
+    },
+    {
+      $group: {
+        _id: {
+          app_code: { $toLower: { $ifNull: ['$app_code', 'general'] } },
+          platform: { $toLower: { $ifNull: ['$platform', 'web'] } }
+        },
+        usersOverall: { $addToSet: '$user_id' },
+        usersToday: {
+          $addToSet: {
+            $cond: [{ $gte: ['$created_at', startOfTodayIst] }, '$user_id', null]
+          }
+        }
+      }
+    }
+  ];
+}
+
+function formatBreakdownLabel(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return 'General';
+  if (s.startsWith('/')) return s;
+  return s
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, ch => ch.toUpperCase())
+    .replace(/\bAi\b/g, 'AI');
+}
+
+function buildVisitorKeyExpr() {
+  return {
+    $let: {
+      vars: {
+        uid: { $trim: { input: { $ifNull: ['$user_id', ''] } } },
+        sid: { $trim: { input: { $ifNull: ['$session_id', ''] } } },
+        ipAddr: { $trim: { input: { $ifNull: ['$ip', ''] } } }
+      },
+      in: {
+        $cond: [
+          {
+            $and: [
+              { $ne: ['$$uid', ''] },
+              { $ne: [{ $toLower: '$$uid' }, 'guest'] },
+              { $ne: [{ $toLower: '$$uid' }, 'anonymous'] },
+              { $not: [{ $regexMatch: { input: '$$uid', regex: /^guest_/i } }] }
+            ]
+          },
+          { $concat: ['user:', '$$uid'] },
+          {
+            $cond: [
+              { $ne: ['$$sid', ''] },
+              { $concat: ['sess:', '$$sid'] },
+              {
+                $cond: [
+                  { $ne: ['$$ipAddr', ''] },
+                  { $concat: ['ip:', '$$ipAddr'] },
+                  { $concat: ['doc:', { $toString: '$_id' }] }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  };
+}
+
+function buildBreakdownMap(rows, fieldKey) {
+  const map = {};
+  for (const r of rows) {
+    const code = normalizeTenantCode(r._id?.app_code);
+    const rawName = String(r._id?.[fieldKey] || 'general').trim() || 'general';
+    if (!map[code]) map[code] = new Map();
+    const existing = map[code].get(rawName) || {
+      name: rawName,
+      label: formatBreakdownLabel(rawName),
+      today: 0,
+      overall: 0,
+      _usersToday: Array.isArray(r.usersToday) ? new Set() : null,
+      _usersOverall: Array.isArray(r.usersOverall) ? new Set() : null
+    };
+    existing.today += Number(r.today || 0);
+    existing.overall += Number(r.overall || 0);
+    if (Array.isArray(r.usersToday)) {
+      if (!existing._usersToday) existing._usersToday = new Set();
+      for (const u of r.usersToday) if (u) existing._usersToday.add(u);
+    }
+    if (Array.isArray(r.usersOverall)) {
+      if (!existing._usersOverall) existing._usersOverall = new Set();
+      for (const u of r.usersOverall) if (u) existing._usersOverall.add(u);
+    }
+    map[code].set(rawName, existing);
+  }
+  const out = {};
+  for (const [code, innerMap] of Object.entries(map)) {
+    out[code] = Array.from(innerMap.values())
+      .map(({ _usersToday, _usersOverall, ...rest }) => ({
+        ...rest,
+        ...(_usersOverall ? { unique_users_today: _usersToday ? _usersToday.size : 0, unique_users_overall: _usersOverall.size } : {})
+      }))
+      .sort((a, b) => b.overall - a.overall || b.today - a.today);
+  }
+  return out;
+}
+
+function buildBreakdownStage(eventName, outputKey, primaryField, fallbackField, defaultValue, startOfTodayIst, includeUniqueUsers = false) {
+  const visitorKeyExpr = buildVisitorKeyExpr();
+  const groupStage = {
+    _id: {
+      app_code: { $toLower: { $ifNull: ['$app_code', 'general'] } },
+      [outputKey]: {
+        $ifNull: [
+          `$metadata.${primaryField}`,
+          { $ifNull: [`$metadata.${fallbackField}`, defaultValue] }
+        ]
+      }
+    },
+    overall: { $sum: 1 },
+    today: { $sum: { $cond: [{ $gte: ['$created_at', startOfTodayIst] }, 1, 0] } }
+  };
+  if (includeUniqueUsers) {
+    groupStage.usersOverall = { $addToSet: visitorKeyExpr };
+    groupStage.usersToday = { $addToSet: { $cond: [{ $gte: ['$created_at', startOfTodayIst] }, visitorKeyExpr, null] } };
+  }
+  return [
+    { $match: { event_name: eventName } },
+    { $group: groupStage },
+    { $sort: { overall: -1, today: -1 } }
+  ];
+}
+
 async function computeTenantMetrics(db, persistSnapshot = true) {
   if (inFlightTenantMetrics) return inFlightTenantMetrics;
 
@@ -2078,8 +2231,21 @@ async function computeTenantMetrics(db, persistSnapshot = true) {
       const startOfTodayIst = new Date(`${todayStr}T00:00:00+05:30`);
       const allCodes = TENANT_DEFS.map(d => d.app_code);
 
-      // 4 single-pass grouped aggregations instead of 42 individual countDocuments queries
-      const [playAgg, iosAgg, dlAgg, webAgg] = await Promise.all([
+      // Grouped aggregations across store installs, web views, custom telemetry events, and chat tracking
+      const [
+        playAgg,
+        iosAgg,
+        dlAgg,
+        webAgg,
+        telemetryEventRows,
+        chatOverallRows,
+        chatTodayRows,
+        featureBreakdownRows,
+        paidPageBreakdownRows,
+        convTypeBreakdownRows,
+        paidVisitorRows,
+        teSignedRows
+      ] = await Promise.all([
         db.collection('play_install_metrics').aggregate([
           { $match: { app_code: { $in: allCodes } } },
           { $group: { _id: '$app_code', count: { $sum: 1 } } }
@@ -2094,26 +2260,182 @@ async function computeTenantMetrics(db, persistSnapshot = true) {
             $group: {
               _id: '$app_code',
               android: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ['$platform', ''] }, regex: /android/i } }, 1, 0] } },
-              ios: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ['$platform', ''] }, regex: /ios/i } }, 1, 0] } }
+              ios: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ['$platform', ''] }, regex: /ios/i } }, 1, 0] } },
+              androidToday: {
+                $sum: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $regexMatch: { input: { $ifNull: ['$platform', ''] }, regex: /android/i } },
+                        { $gte: ['$created_at', startOfTodayIst] }
+                      ]
+                    },
+                    1,
+                    0
+                  ]
+                }
+              },
+              iosToday: {
+                $sum: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $regexMatch: { input: { $ifNull: ['$platform', ''] }, regex: /ios/i } },
+                        { $gte: ['$created_at', startOfTodayIst] }
+                      ]
+                    },
+                    1,
+                    0
+                  ]
+                }
+              }
             }
           }
         ]).toArray().catch(() => []),
         db.collection('web_pageviews').aggregate([
-          { $match: { app_code: { $in: allCodes } } },
+          { $match: { $or: [{ app_code: { $in: allCodes } }, { site: { $in: allCodes } }] } },
           {
             $group: {
-              _id: '$app_code',
+              _id: { $toLower: { $ifNull: ['$app_code', '$site'] } },
               overall: { $sum: 1 },
               today: { $sum: { $cond: [{ $gte: ['$timestamp', startOfTodayIst] }, 1, 0] } }
             }
           }
-        ]).toArray().catch(() => [])
+        ]).toArray().catch(() => []),
+        db.collection('telemetry_events').aggregate([
+          {
+            $group: {
+              _id: {
+                app_code: { $toLower: { $ifNull: ['$app_code', 'general'] } },
+                event_name: { $toLower: { $ifNull: ['$event_name', ''] } }
+              },
+              overall: { $sum: 1 },
+              today: { $sum: { $cond: [{ $gte: ['$created_at', startOfTodayIst] }, 1, 0] } }
+            }
+          }
+        ]).toArray().catch(() => []),
+        db.collection('chat_tracking').aggregate([
+          {
+            $group: {
+              _id: { $toLower: { $ifNull: ['$app_code', 'ailegal'] } },
+              sessions: { $addToSet: '$session_id' },
+              count: { $sum: 1 }
+            }
+          },
+          {
+            $project: {
+              overall: {
+                $cond: [{ $gt: [{ $size: '$sessions' }, 0] }, { $size: '$sessions' }, '$count']
+              }
+            }
+          }
+        ]).toArray().catch(() => []),
+        db.collection('chat_tracking').aggregate([
+          { $match: { created_at: { $gte: startOfTodayIst } } },
+          {
+            $group: {
+              _id: { $toLower: { $ifNull: ['$app_code', 'ailegal'] } },
+              sessions: { $addToSet: '$session_id' },
+              count: { $sum: 1 }
+            }
+          },
+          {
+            $project: {
+              today: {
+                $cond: [{ $gt: [{ $size: '$sessions' }, 0] }, { $size: '$sessions' }, '$count']
+              }
+            }
+          }
+        ]).toArray().catch(() => []),
+        db.collection('telemetry_events').aggregate(
+          buildBreakdownStage('first_feature_use', 'feature_name', 'feature_name', 'feature', 'general_feature', startOfTodayIst)
+        ).toArray().catch(() => []),
+        db.collection('telemetry_events').aggregate(
+          buildBreakdownStage('paid_page_visit', 'page_path', 'page_path', 'page', '/pricing', startOfTodayIst, true)
+        ).toArray().catch(() => []),
+        db.collection('telemetry_events').aggregate(
+          buildBreakdownStage('conversation_started', 'conv_type', 'conversation_type', 'chat_type', 'general', startOfTodayIst)
+        ).toArray().catch(() => []),
+        db.collection('telemetry_events').aggregate([
+          { $match: { event_name: 'paid_page_visit' } },
+          {
+            $group: {
+              _id: { $toLower: { $ifNull: ['$app_code', 'general'] } },
+              usersOverall: { $addToSet: buildVisitorKeyExpr() },
+              usersToday: { $addToSet: { $cond: [{ $gte: ['$created_at', startOfTodayIst] }, buildVisitorKeyExpr(), null] } }
+            }
+          }
+        ]).toArray().catch(() => []),
+        db.collection('telemetry_events').aggregate(buildSignedInStage(startOfTodayIst)).toArray().catch(() => [])
       ]);
 
       const playMap = Object.fromEntries(playAgg.map(r => [r._id, r.count]));
       const iosMap = Object.fromEntries(iosAgg.map(r => [r._id, r.count]));
       const dlMap = Object.fromEntries(dlAgg.map(r => [r._id, r]));
       const webMap = Object.fromEntries(webAgg.map(r => [r._id, r]));
+
+      const featureBreakdownMap = buildBreakdownMap(featureBreakdownRows, 'feature_name');
+      const paidPageBreakdownMap = buildBreakdownMap(paidPageBreakdownRows, 'page_path');
+      const convTypeBreakdownMap = buildBreakdownMap(convTypeBreakdownRows, 'conv_type');
+
+      const signedInMap = {};
+      const ensureSignedBucket = (code) => {
+        if (!signedInMap[code]) {
+          signedInMap[code] = {
+            allToday: new Set(),
+            allOverall: new Set(),
+            android: { today: new Set(), overall: new Set() },
+            ios: { today: new Set(), overall: new Set() },
+            web: { today: new Set(), overall: new Set() }
+          };
+        }
+        return signedInMap[code];
+      };
+      for (const r of teSignedRows) {
+        const code = normalizeTenantCode(r._id?.app_code);
+        const plat = normalizeSignedPlatform(r._id?.platform);
+        const bucket = ensureSignedBucket(code);
+        for (const u of (r.usersToday || [])) {
+          if (!u) continue;
+          bucket.allToday.add(u);
+          bucket[plat].today.add(u);
+        }
+        for (const u of (r.usersOverall || [])) {
+          if (!u) continue;
+          bucket.allOverall.add(u);
+          bucket[plat].overall.add(u);
+        }
+      }
+
+      const paidVisitorMap = {};
+      for (const r of paidVisitorRows) {
+        const code = normalizeTenantCode(r._id);
+        if (!paidVisitorMap[code]) paidVisitorMap[code] = { today: new Set(), overall: new Set() };
+        for (const u of (r.usersToday || [])) if (u) paidVisitorMap[code].today.add(u);
+        for (const u of (r.usersOverall || [])) if (u) paidVisitorMap[code].overall.add(u);
+      }
+
+      const eventsMap = {};
+      for (const r of telemetryEventRows) {
+        const code = normalizeTenantCode(r._id?.app_code);
+        const ev = String(r._id?.event_name || '');
+        if (!eventsMap[code]) eventsMap[code] = {};
+        if (!eventsMap[code][ev]) eventsMap[code][ev] = { today: 0, overall: 0 };
+        eventsMap[code][ev].today += Number(r.today || 0);
+        eventsMap[code][ev].overall += Number(r.overall || 0);
+      }
+
+      const chatMap = {};
+      for (const r of chatOverallRows) {
+        const code = normalizeTenantCode(r._id);
+        if (!chatMap[code]) chatMap[code] = { today: 0, overall: 0 };
+        chatMap[code].overall += Number(r.overall || 0);
+      }
+      for (const r of chatTodayRows) {
+        const code = normalizeTenantCode(r._id);
+        if (!chatMap[code]) chatMap[code] = { today: 0, overall: 0 };
+        chatMap[code].today += Number(r.today || 0);
+      }
 
       const results = await Promise.all(
         TENANT_DEFS.map(async (def) => {
@@ -2122,6 +2444,8 @@ async function computeTenantMetrics(db, persistSnapshot = true) {
           const iosDocsCount = iosMap[code] || 0;
           const dlAndroidCount = dlMap[code]?.android || 0;
           const dlIosCount = dlMap[code]?.ios || 0;
+          const dlAndroidTodayCount = dlMap[code]?.androidToday || 0;
+          const dlIosTodayCount = dlMap[code]?.iosToday || 0;
           const webOverall = webMap[code]?.overall || 0;
           const webToday = webMap[code]?.today || 0;
 
@@ -2134,13 +2458,27 @@ async function computeTenantMetrics(db, persistSnapshot = true) {
           const iosConnected = iosDocsCount > 0 || dlIosCount > 0 || (merged?.total_ios_installs || 0) > 0;
           const webConnected = webOverall > 0;
 
-          const androidOverall = androidConnected ? Number(merged?.total_android_installs || dlAndroidCount || 0) : 0;
-          const androidToday = androidConnected ? Number(merged?.today_android || 0) : 0;
+          const androidOverall = androidConnected ? Math.max(Number(merged?.total_android_installs || 0), dlAndroidCount) : 0;
+          const androidToday = androidConnected ? Math.max(Number(merged?.today_android || 0), dlAndroidTodayCount) : 0;
 
-          const iosOverall = iosConnected ? Number(merged?.total_ios_installs || dlIosCount || 0) : 0;
-          const iosToday = iosConnected ? Number(merged?.today_ios || 0) : 0;
+          const iosOverall = iosConnected ? Math.max(Number(merged?.total_ios_installs || 0), dlIosCount) : 0;
+          const iosToday = iosConnected ? Math.max(Number(merged?.today_ios || 0), dlIosTodayCount) : 0;
 
-          const isConnected = androidConnected || iosConnected || webConnected;
+          const featStat = eventsMap[code]?.first_feature_use || { today: 0, overall: 0 };
+          const paidStat = eventsMap[code]?.paid_page_visit || { today: 0, overall: 0 };
+          const convTeStat = eventsMap[code]?.conversation_started || { today: 0, overall: 0 };
+          const convChatStat = chatMap[code] || { today: 0, overall: 0 };
+          const convOverall = Math.max(convTeStat.overall, convChatStat.overall);
+          const convToday = Math.max(convTeStat.today, convChatStat.today);
+
+          const featConnected = featStat.overall > 0;
+          const paidConnected = paidStat.overall > 0;
+          const convConnected = convOverall > 0;
+
+          const signedStat = ensureSignedBucket(code);
+          const signedInConnected = signedStat.allOverall.size > 0;
+
+          const isConnected = androidConnected || iosConnected || webConnected || featConnected || paidConnected || convConnected || signedInConnected;
 
           return [
             code,
@@ -2156,9 +2494,47 @@ async function computeTenantMetrics(db, persistSnapshot = true) {
               android: { today: androidToday, overall: androidOverall, connected: androidConnected },
               ios: { today: iosToday, overall: iosOverall, connected: iosConnected },
               website_views: { today: webConnected ? webToday : 0, overall: webConnected ? webOverall : 0, connected: webConnected },
-              first_feature_use: { today: 0, overall: 0, connected: false },
-              paid_page_visit: { today: 0, overall: 0, connected: false },
-              conversations: { today: 0, overall: 0, connected: false }
+              signed_in_users: {
+                strict_source: 'user_signed_in',
+                today: signedStat.allToday.size,
+                overall: signedStat.allOverall.size,
+                connected: signedInConnected,
+                android: {
+                  today: signedStat.android.today.size,
+                  overall: signedStat.android.overall.size,
+                  connected: signedStat.android.overall.size > 0
+                },
+                ios: {
+                  today: signedStat.ios.today.size,
+                  overall: signedStat.ios.overall.size,
+                  connected: signedStat.ios.overall.size > 0
+                },
+                web: {
+                  today: signedStat.web.today.size,
+                  overall: signedStat.web.overall.size,
+                  connected: signedStat.web.overall.size > 0
+                }
+              },
+              first_feature_use: {
+                today: featStat.today,
+                overall: featStat.overall,
+                connected: featConnected,
+                features: featureBreakdownMap[code] || []
+              },
+              paid_page_visit: {
+                today: paidStat.today,
+                overall: paidStat.overall,
+                unique_users_today: paidVisitorMap[code]?.today.size || 0,
+                unique_users_overall: paidVisitorMap[code]?.overall.size || 0,
+                connected: paidConnected,
+                pages: paidPageBreakdownMap[code] || []
+              },
+              conversations: {
+                today: convToday,
+                overall: convOverall,
+                connected: convConnected,
+                types: convTypeBreakdownMap[code] || []
+              }
             }
           ];
         })
@@ -2166,6 +2542,7 @@ async function computeTenantMetrics(db, persistSnapshot = true) {
 
       const responseData = {
         success: true,
+        schema_version: 5,
         as_of_date: todayStr,
         updated_at: new Date().toISOString(),
         tenants: Object.fromEntries(results)
@@ -2194,6 +2571,9 @@ async function computeTenantMetrics(db, persistSnapshot = true) {
 function invalidateTenantMetricsCache() {
   tenantMetricsCache = null;
   tenantMetricsCacheTime = 0;
+  getUnifiedDb()
+    .then(db => db && db.collection('dashboard_snapshots').deleteOne({ _id: 'tenant_metrics' }))
+    .catch(() => {});
 }
 
 function normalizeTenantCode(raw) {
@@ -2242,10 +2622,10 @@ router.get(['/tenant-metrics', '/analytics/tenant-metrics'], verifyAdminToken, a
 
     const db = await getUnifiedDb();
 
-    // On cold start (no memory cache yet and not forced), serve persisted MongoDB snapshot instantly if present
+    // On cold start (no memory cache yet and not forced), serve persisted MongoDB snapshot only if schema matches v5
     if (!force) {
       const savedSnap = await db.collection('dashboard_snapshots').findOne({ _id: 'tenant_metrics' }).catch(() => null);
-      if (savedSnap?.data?.tenants) {
+      if (savedSnap?.data?.tenants && savedSnap?.data?.schema_version === 5) {
         tenantMetricsCache = savedSnap.data;
         tenantMetricsCacheTime = savedSnap.updated_at ? new Date(savedSnap.updated_at).getTime() : now;
         res.json(formatReply(savedSnap.data));
@@ -2255,6 +2635,9 @@ router.get(['/tenant-metrics', '/analytics/tenant-metrics'], verifyAdminToken, a
         return;
       }
     }
+
+    const freshData = await computeTenantMetrics(db, true);
+    return res.json(formatReply(freshData));
 
   } catch (err) {
     console.error('[TenantMetrics] Error:', err);
